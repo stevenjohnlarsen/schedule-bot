@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import discord
@@ -15,7 +15,9 @@ if TYPE_CHECKING:
 def build_event_embed(event: sqlite3.Row, rsvps: list[sqlite3.Row]) -> discord.Embed:
     options = json.loads(event["rsvp_options"])
     dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
+    dt_end = dt + timedelta(minutes=event["duration_minutes"])
     discord_ts = discord.utils.format_dt(dt, style="F")
+    discord_ts_end = discord.utils.format_dt(dt_end, style="t")
 
     colour = discord.Color.red() if event["status"] == "cancelled" else discord.Color.green()
     embed = discord.Embed(title=event["name"], colour=colour)
@@ -25,6 +27,10 @@ def build_event_embed(event: sqlite3.Row, rsvps: list[sqlite3.Row]) -> discord.E
 
     embed.add_field(name="When", value=discord_ts, inline=True)
     embed.add_field(name="Where", value=event["location"] or "TBD", inline=True)
+    embed.add_field(name="Ends", value=discord_ts_end, inline=True)
+
+    if event["recurrence"]:
+        embed.add_field(name="Repeats", value=event["recurrence"].capitalize(), inline=True)
 
     if event["status"] == "cancelled":
         embed.add_field(name="Status", value="CANCELLED", inline=False)
@@ -43,7 +49,7 @@ def build_event_embed(event: sqlite3.Row, rsvps: list[sqlite3.Row]) -> discord.E
     return embed
 
 
-def build_upcoming_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> discord.Embed:
+def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> discord.Embed:
     embed = discord.Embed(
         title="Upcoming Events",
         colour=discord.Color.blurple(),
@@ -65,8 +71,9 @@ def build_upcoming_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
 
         counts_str = "  |  ".join(f"{opt}: {n}" for opt, n in counts.items())
         location = event["location"] or "TBD"
+        recurrence = f" ↻ {event['recurrence'].capitalize()}" if event["recurrence"] else ""
         embed.add_field(
-            name=event["name"],
+            name=f"{event['name']}{recurrence}",
             value=f"{discord_ts}\n{location}\n{counts_str}",
             inline=False,
         )
@@ -74,13 +81,13 @@ def build_upcoming_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
     return embed
 
 
-async def refresh_upcoming_messages(bot: discord.Client, guild_id: str) -> None:
+async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
     rows = db.get_upcoming_messages(bot.con, guild_id)
     if not rows:
         return
 
     events = db.get_active_events(bot.con, guild_id)
-    embed = build_upcoming_embed(events, bot.con)
+    embed = build_schedule_embed(events, bot.con)
 
     for row in rows:
         channel = bot.get_channel(int(row["channel_id"]))

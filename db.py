@@ -43,8 +43,17 @@ def init_db(db_path: str) -> None:
             UNIQUE(guild_id, channel_id)
         );
     """)
+    _migrate(con)
     con.commit()
     con.close()
+
+
+def _migrate(con: sqlite3.Connection) -> None:
+    existing = {row[1] for row in con.execute("PRAGMA table_info(events)")}
+    if "duration_minutes" not in existing:
+        con.execute("ALTER TABLE events ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 120")
+    if "recurrence" not in existing:
+        con.execute("ALTER TABLE events ADD COLUMN recurrence TEXT")
 
 
 def get_connection(db_path: str) -> sqlite3.Connection:
@@ -65,15 +74,17 @@ def create_event(
     rsvp_options: list[str],
     creator_id: str,
     channel_id: str,
+    duration_minutes: int = 120,
+    recurrence: str | None = None,
 ) -> int:
     cur = con.execute(
         """
         INSERT INTO events (guild_id, name, description, location, event_datetime,
-                            rsvp_options, creator_id, channel_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            rsvp_options, creator_id, channel_id, duration_minutes, recurrence)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (guild_id, name, description, location, event_datetime,
-         json.dumps(rsvp_options), creator_id, channel_id),
+         json.dumps(rsvp_options), creator_id, channel_id, duration_minutes, recurrence),
     )
     con.commit()
     return cur.lastrowid
@@ -114,6 +125,16 @@ def get_creator_active_events(con: sqlite3.Connection, guild_id: str, creator_id
     ).fetchall()
 
 
+def get_events_to_expire(con: sqlite3.Connection) -> list[sqlite3.Row]:
+    return con.execute(
+        """
+        SELECT * FROM events
+        WHERE status = 'active'
+          AND datetime(event_datetime, '+' || duration_minutes || ' minutes') <= datetime('now')
+        """
+    ).fetchall()
+
+
 def update_event(
     con: sqlite3.Connection,
     event_id: int,
@@ -121,19 +142,26 @@ def update_event(
     description: str,
     location: str,
     event_datetime: str,
+    duration_minutes: int,
 ) -> None:
     con.execute(
         """
-        UPDATE events SET name = ?, description = ?, location = ?, event_datetime = ?
+        UPDATE events SET name = ?, description = ?, location = ?, event_datetime = ?,
+                          duration_minutes = ?
         WHERE id = ?
         """,
-        (name, description, location, event_datetime, event_id),
+        (name, description, location, event_datetime, duration_minutes, event_id),
     )
     con.commit()
 
 
 def cancel_event(con: sqlite3.Connection, event_id: int) -> None:
     con.execute("UPDATE events SET status = 'cancelled' WHERE id = ?", (event_id,))
+    con.commit()
+
+
+def expire_event(con: sqlite3.Connection, event_id: int) -> None:
+    con.execute("UPDATE events SET status = 'expired' WHERE id = ?", (event_id,))
     con.commit()
 
 

@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 import discord
 
 import db
-from utils import build_event_embed, refresh_upcoming_messages
+from utils import build_event_embed, refresh_schedule_messages
 
 if TYPE_CHECKING:
     pass
@@ -47,7 +47,7 @@ class RSVPButton(discord.ui.Button):
         await interaction.message.edit(embed=embed, view=view)
 
         asyncio.create_task(
-            refresh_upcoming_messages(interaction.client, str(interaction.guild_id))
+            refresh_schedule_messages(interaction.client, str(interaction.guild_id))
         )
 
 
