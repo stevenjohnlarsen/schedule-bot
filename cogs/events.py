@@ -559,14 +559,10 @@ class Events(commands.Cog):
 
         if existing:
             try:
-                msg = await interaction.channel.fetch_message(int(existing["message_id"]))
-                await msg.edit(embed=embed)
-                await interaction.response.send_message(
-                    "Schedule updated!", ephemeral=True
-                )
-                return
-            except discord.NotFound:
-                db.delete_upcoming_message(con, guild_id, channel_id)
+                old_msg = await interaction.channel.fetch_message(int(existing["message_id"]))
+                await old_msg.delete()
+            except (discord.NotFound, discord.HTTPException):
+                pass
 
         msg = await interaction.channel.send(embed=embed)
         db.set_upcoming_message(con, guild_id, channel_id, str(msg.id))

@@ -100,9 +100,14 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
         if channel is None:
             continue
         try:
-            message = await channel.fetch_message(int(row["message_id"]))
-            await message.edit(embed=embed)
+            old_message = await channel.fetch_message(int(row["message_id"]))
+            await old_message.delete()
         except discord.NotFound:
-            db.delete_upcoming_message(bot.con, guild_id, row["channel_id"])
+            pass
+        except discord.HTTPException:
+            continue
+        try:
+            new_message = await channel.send(embed=embed)
+            db.set_upcoming_message(bot.con, guild_id, str(row["channel_id"]), str(new_message.id))
         except discord.HTTPException:
             pass
