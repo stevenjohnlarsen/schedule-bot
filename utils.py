@@ -75,12 +75,12 @@ def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
         recurrence = f" ↻ {event['recurrence'].capitalize()}" if event["recurrence"] else ""
         if event["guild_scheduled_event_id"]:
             event_url = f"https://discord.com/events/{event['guild_id']}/{event['guild_scheduled_event_id']}"
-            title = f"[{event['name']}]({event_url}){recurrence}"
+            header = f"**[{event['name']}]({event_url})**{recurrence}"
         else:
-            title = f"{event['name']}{recurrence}"
+            header = f"**{event['name']}**{recurrence}"
         embed.add_field(
-            name=title,
-            value=f"{discord_ts}\n{counts_str}",
+            name="​",
+            value=f"{header}\n{discord_ts}\n{counts_str}",
             inline=False,
         )
 
