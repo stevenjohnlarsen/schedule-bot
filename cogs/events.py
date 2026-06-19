@@ -296,7 +296,6 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
                     name=self.event_name.value.strip(),
                     start_time=dt,
                     end_time=dt + timedelta(minutes=duration_mins),
-                    location=self.location.value.strip() or "TBD",
                 )
             except discord.HTTPException:
                 pass
