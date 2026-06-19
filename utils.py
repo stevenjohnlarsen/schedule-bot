@@ -73,8 +73,8 @@ def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
 
         counts_str = "  |  ".join(f"{opt}: {n}" for opt, n in counts.items())
         recurrence = f" ↻ {event['recurrence'].capitalize()}" if event["recurrence"] else ""
-        if event["guild_scheduled_event_id"]:
-            event_url = f"https://discord.com/events/{event['guild_id']}/{event['guild_scheduled_event_id']}"
+        if event["message_id"]:
+            event_url = f"https://discord.com/channels/{event['guild_id']}/{event['channel_id']}/{event['message_id']}"
             header = f"**[{event['name']}]({event_url})**{recurrence}"
         else:
             header = f"**{event['name']}**{recurrence}"
