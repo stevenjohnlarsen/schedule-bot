@@ -54,6 +54,12 @@ def _migrate(con: sqlite3.Connection) -> None:
         con.execute("ALTER TABLE events ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 120")
     if "recurrence" not in existing:
         con.execute("ALTER TABLE events ADD COLUMN recurrence TEXT")
+    if "recurrence_group_id" not in existing:
+        con.execute("ALTER TABLE events ADD COLUMN recurrence_group_id TEXT")
+    if "recurrence_instances" not in existing:
+        con.execute("ALTER TABLE events ADD COLUMN recurrence_instances INTEGER NOT NULL DEFAULT 1")
+    if "image_url" not in existing:
+        con.execute("ALTER TABLE events ADD COLUMN image_url TEXT")
 
 
 def get_connection(db_path: str) -> sqlite3.Connection:
@@ -76,18 +82,43 @@ def create_event(
     channel_id: str,
     duration_minutes: int = 120,
     recurrence: str | None = None,
+    recurrence_group_id: str | None = None,
+    recurrence_instances: int = 1,
+    image_url: str | None = None,
 ) -> int:
     cur = con.execute(
         """
         INSERT INTO events (guild_id, name, description, location, event_datetime,
-                            rsvp_options, creator_id, channel_id, duration_minutes, recurrence)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            rsvp_options, creator_id, channel_id, duration_minutes,
+                            recurrence, recurrence_group_id, recurrence_instances, image_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (guild_id, name, description, location, event_datetime,
-         json.dumps(rsvp_options), creator_id, channel_id, duration_minutes, recurrence),
+         json.dumps(rsvp_options), creator_id, channel_id, duration_minutes,
+         recurrence, recurrence_group_id, recurrence_instances, image_url),
     )
     con.commit()
     return cur.lastrowid
+
+
+def set_recurrence_group_id(con: sqlite3.Connection, event_id: int, group_id: str) -> None:
+    con.execute("UPDATE events SET recurrence_group_id = ? WHERE id = ?", (group_id, event_id))
+    con.commit()
+
+
+def count_active_in_group(con: sqlite3.Connection, group_id: str) -> int:
+    row = con.execute(
+        "SELECT COUNT(*) FROM events WHERE recurrence_group_id = ? AND status = 'active'",
+        (group_id,),
+    ).fetchone()
+    return row[0] if row else 0
+
+
+def get_active_events_in_group(con: sqlite3.Connection, group_id: str) -> list[sqlite3.Row]:
+    return con.execute(
+        "SELECT * FROM events WHERE recurrence_group_id = ? AND status = 'active'",
+        (group_id,),
+    ).fetchall()
 
 
 def set_event_message_id(con: sqlite3.Connection, event_id: int, message_id: str) -> None:
@@ -143,14 +174,15 @@ def update_event(
     location: str,
     event_datetime: str,
     duration_minutes: int,
+    image_url: str | None = None,
 ) -> None:
     con.execute(
         """
         UPDATE events SET name = ?, description = ?, location = ?, event_datetime = ?,
-                          duration_minutes = ?
+                          duration_minutes = ?, image_url = ?
         WHERE id = ?
         """,
-        (name, description, location, event_datetime, duration_minutes, event_id),
+        (name, description, location, event_datetime, duration_minutes, image_url, event_id),
     )
     con.commit()
 

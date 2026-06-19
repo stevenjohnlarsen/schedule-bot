@@ -30,12 +30,28 @@ def parse_datetime(value: str) -> datetime | None:
     return dateparser.parse(value.strip(), settings=_DATEPARSER_SETTINGS)
 
 
+def _next_dt(dt: datetime, recurrence: str) -> datetime:
+    if recurrence == "weekly":
+        return dt + timedelta(weeks=1)
+    if recurrence == "monthly":
+        return dt + relativedelta(months=1)
+    return dt
+
+
 def parse_duration(value: str) -> int | None:
     seconds = pytimeparse.parse(value.strip())
     if seconds is None or seconds <= 0:
         return None
     return max(1, round(seconds / 60))
 
+
+
+RSVP_PRESETS = [
+    "Yes, No, Maybe",
+    "Playing, Watching, Can't make it",
+    "Going, Not Going",
+    "Available, Unavailable, Maybe",
+]
 
 
 class EventCreateModal(discord.ui.Modal, title="Create Event"):
@@ -50,17 +66,31 @@ class EventCreateModal(discord.ui.Modal, title="Create Event"):
         placeholder=DURATION_HINT,
         max_length=30,
     )
-    location = discord.ui.TextInput(label="Location", max_length=200, required=False)
-    rsvp_options = discord.ui.TextInput(
-        label="RSVP Options (comma-separated, min 2)",
-        placeholder="Playing, Watching, Can't make it",
-        max_length=300,
+    description = discord.ui.TextInput(
+        label="Description",
+        style=discord.TextStyle.paragraph,
+        max_length=500,
+        required=False,
+    )
+    image_url = discord.ui.TextInput(
+        label="Image URL (optional)",
+        placeholder="https://example.com/image.png",
+        max_length=500,
+        required=False,
     )
 
-    def __init__(self, channel: discord.TextChannel, recurrence: str | None) -> None:
+    def __init__(
+        self,
+        channel: discord.TextChannel,
+        recurrence: str | None,
+        instances: int = 1,
+        rsvp_options: str = "Yes, No, Maybe",
+    ) -> None:
         super().__init__()
         self.target_channel = channel
         self.recurrence = recurrence
+        self.instances = instances
+        self._rsvp_options = rsvp_options
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         dt = parse_datetime(self.event_datetime.value)
@@ -85,7 +115,7 @@ class EventCreateModal(discord.ui.Modal, title="Create Event"):
             )
             return
 
-        options = [o.strip() for o in self.rsvp_options.value.split(",") if o.strip()]
+        options = [o.strip() for o in self._rsvp_options.split(",") if o.strip()]
         if len(options) < 2:
             await interaction.response.send_message(
                 "Provide at least 2 RSVP options.", ephemeral=True
@@ -94,44 +124,78 @@ class EventCreateModal(discord.ui.Modal, title="Create Event"):
 
         await interaction.response.defer(ephemeral=True)
         con = interaction.client.con
-        event_id = db.create_event(
+        name = self.event_name.value.strip()
+        description = self.description.value.strip()
+        image_url = self.image_url.value.strip() or None
+
+        # Create the first event to get an ID to use as the group ID
+        first_id = db.create_event(
             con,
             guild_id=str(interaction.guild_id),
-            name=self.event_name.value.strip(),
-            description="",
-            location=self.location.value.strip(),
+            name=name,
+            description=description,
+            location="",
             event_datetime=dt.isoformat(),
             rsvp_options=options,
             creator_id=str(interaction.user.id),
             channel_id=str(self.target_channel.id),
             duration_minutes=duration_mins,
             recurrence=self.recurrence,
+            recurrence_group_id=None,
+            recurrence_instances=self.instances,
+            image_url=image_url,
         )
+        group_id = str(first_id)
+        db.set_recurrence_group_id(con, first_id, group_id)
 
-        view = RSVPView(event_id, options)
-        interaction.client.add_view(view)
-
-        event = db.get_event(con, event_id)
-        embed = build_event_embed(event, [])
-        message = await self.target_channel.send(embed=embed, view=view)
-        db.set_event_message_id(con, event_id, str(message.id))
-
-        try:
-            scheduled = await interaction.guild.create_scheduled_event(
-                name=self.event_name.value.strip(),
-                start_time=dt,
-                end_time=dt + timedelta(minutes=duration_mins),
-                entity_type=discord.EntityType.external,
-                location=self.location.value.strip() or "TBD",
-                privacy_level=discord.PrivacyLevel.guild_only,
+        # Build and post all instance pool events
+        instance_dt = dt
+        for i in range(self.instances):
+            event_id = first_id if i == 0 else db.create_event(
+                con,
+                guild_id=str(interaction.guild_id),
+                name=name,
+                description=description,
+                location="",
+                event_datetime=instance_dt.isoformat(),
+                rsvp_options=options,
+                creator_id=str(interaction.user.id),
+                channel_id=str(self.target_channel.id),
+                duration_minutes=duration_mins,
+                recurrence=self.recurrence,
+                recurrence_group_id=group_id,
+                recurrence_instances=self.instances,
+                image_url=image_url,
             )
-            db.set_event_scheduled_id(con, event_id, str(scheduled.id))
-        except discord.HTTPException as e:
-            print(f"Failed to create Discord scheduled event: {e}")
+
+            view = RSVPView(event_id, options)
+            interaction.client.add_view(view)
+
+            event = db.get_event(con, event_id)
+            embed = build_event_embed(event, [])
+            message = await self.target_channel.send(embed=embed, view=view)
+            db.set_event_message_id(con, event_id, str(message.id))
+
+            try:
+                scheduled = await interaction.guild.create_scheduled_event(
+                    name=name,
+                    start_time=instance_dt,
+                    end_time=instance_dt + timedelta(minutes=duration_mins),
+                    entity_type=discord.EntityType.external,
+                    location="TBD",
+                    privacy_level=discord.PrivacyLevel.guild_only,
+                )
+                db.set_event_scheduled_id(con, event_id, str(scheduled.id))
+            except discord.HTTPException as e:
+                print(f"Failed to create Discord scheduled event: {e}")
+
+            if self.recurrence and i < self.instances - 1:
+                instance_dt = _next_dt(instance_dt, self.recurrence)
 
         await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
         await interaction.followup.send(
-            f"Event **{self.event_name.value.strip()}** created in {self.target_channel.mention}!",
+            f"Event **{name}** created in {self.target_channel.mention}!"
+            + (f" ({self.instances} instances)" if self.instances > 1 else ""),
             ephemeral=True,
         )
 
@@ -148,7 +212,18 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
         placeholder=DURATION_HINT,
         max_length=30,
     )
-    location = discord.ui.TextInput(label="Location", max_length=200, required=False)
+    description = discord.ui.TextInput(
+        label="Description",
+        style=discord.TextStyle.paragraph,
+        max_length=500,
+        required=False,
+    )
+    image_url = discord.ui.TextInput(
+        label="Image URL (optional)",
+        placeholder="https://example.com/image.png",
+        max_length=500,
+        required=False,
+    )
 
     def __init__(self, event: sqlite3.Row) -> None:
         super().__init__()
@@ -157,7 +232,8 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
         self.event_name.default = event["name"]
         self.event_datetime.default = stored_dt.strftime("%d/%m/%Y %H:%M")
         self.duration.default = f"{event['duration_minutes']} minutes"
-        self.location.default = event["location"] or ""
+        self.description.default = event["description"] or ""
+        self.image_url.default = event["image_url"] or ""
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         dt = parse_datetime(self.event_datetime.value)
@@ -190,10 +266,11 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
             con,
             event_id=event_id,
             name=self.event_name.value.strip(),
-            description=self.event_row["description"] or "",
-            location=self.location.value.strip(),
+            description=self.description.value.strip(),
+            location="",
             event_datetime=dt.isoformat(),
             duration_minutes=duration_mins,
+            image_url=self.image_url.value.strip() or None,
         )
 
         event = db.get_event(con, event_id)
@@ -262,7 +339,7 @@ class Events(commands.Cog):
                             int(event["guild_scheduled_event_id"])
                         )
                         await scheduled.cancel()
-                except discord.HTTPException:
+                except (discord.HTTPException, ValueError):
                     pass
 
             if event["recurrence"]:
@@ -275,12 +352,13 @@ class Events(commands.Cog):
         await self.bot.wait_until_ready()
 
     async def _spawn_next_recurrence(self, event: sqlite3.Row) -> None:
-        dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
-        if event["recurrence"] == "weekly":
-            next_dt = dt + timedelta(weeks=1)
-        elif event["recurrence"] == "monthly":
-            next_dt = dt + relativedelta(months=1)
-        else:
+        if not event["recurrence"] or not event["recurrence_group_id"]:
+            return
+
+        group_id = event["recurrence_group_id"]
+        target = event["recurrence_instances"]
+        active = db.count_active_in_group(self.bot.con, group_id)
+        if active >= target:
             return
 
         channel = self.bot.get_channel(int(event["channel_id"]))
@@ -289,62 +367,93 @@ class Events(commands.Cog):
 
         options = json.loads(event["rsvp_options"])
         duration = event["duration_minutes"]
-
-        new_id = db.create_event(
-            self.bot.con,
-            guild_id=event["guild_id"],
-            name=event["name"],
-            description=event["description"] or "",
-            location=event["location"] or "",
-            event_datetime=next_dt.isoformat(),
-            rsvp_options=options,
-            creator_id=event["creator_id"],
-            channel_id=event["channel_id"],
-            duration_minutes=duration,
-            recurrence=event["recurrence"],
-        )
-
-        view = RSVPView(new_id, options)
-        self.bot.add_view(view)
-
-        new_event = db.get_event(self.bot.con, new_id)
-        embed = build_event_embed(new_event, [])
-        msg = await channel.send(embed=embed, view=view)
-        db.set_event_message_id(self.bot.con, new_id, str(msg.id))
-
         guild = self.bot.get_guild(int(event["guild_id"]))
-        if guild:
-            try:
-                scheduled = await guild.create_scheduled_event(
-                    name=event["name"],
-                    start_time=next_dt,
-                    end_time=next_dt + timedelta(minutes=duration),
-                    entity_type=discord.EntityType.external,
-                    location=event["location"] or "TBD",
-                    privacy_level=discord.PrivacyLevel.guild_only,
-                )
-                db.set_event_scheduled_id(self.bot.con, new_id, str(scheduled.id))
-            except discord.HTTPException as e:
-                print(f"Failed to create recurring Discord scheduled event: {e}")
+
+        # Find the furthest future event in the group to base next_dt off
+        latest = self.bot.con.execute(
+            "SELECT event_datetime FROM events WHERE recurrence_group_id = ? AND status = 'active' ORDER BY event_datetime DESC LIMIT 1",
+            (group_id,),
+        ).fetchone()
+        base_dt = datetime.fromisoformat(latest["event_datetime"]).replace(tzinfo=timezone.utc) if latest else \
+                  datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
+
+        for _ in range(target - active):
+            next_dt = _next_dt(base_dt, event["recurrence"])
+            new_id = db.create_event(
+                self.bot.con,
+                guild_id=event["guild_id"],
+                name=event["name"],
+                description=event["description"] or "",
+                location=event["location"] or "",
+                event_datetime=next_dt.isoformat(),
+                rsvp_options=options,
+                creator_id=event["creator_id"],
+                channel_id=event["channel_id"],
+                duration_minutes=duration,
+                recurrence=event["recurrence"],
+                recurrence_group_id=group_id,
+                recurrence_instances=target,
+            )
+
+            view = RSVPView(new_id, options)
+            self.bot.add_view(view)
+
+            new_event = db.get_event(self.bot.con, new_id)
+            embed = build_event_embed(new_event, [])
+            msg = await channel.send(embed=embed, view=view)
+            db.set_event_message_id(self.bot.con, new_id, str(msg.id))
+
+            if guild:
+                try:
+                    scheduled = await guild.create_scheduled_event(
+                        name=event["name"],
+                        start_time=next_dt,
+                        end_time=next_dt + timedelta(minutes=duration),
+                        entity_type=discord.EntityType.external,
+                        location=event["location"] or "TBD",
+                        privacy_level=discord.PrivacyLevel.guild_only,
+                    )
+                    db.set_event_scheduled_id(self.bot.con, new_id, str(scheduled.id))
+                except discord.HTTPException as e:
+                    print(f"Failed to create recurring Discord scheduled event: {e}")
+
+            base_dt = next_dt
+
+    async def _rsvp_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        return [
+            app_commands.Choice(name=preset, value=preset)
+            for preset in RSVP_PRESETS
+            if current.lower() in preset.lower()
+        ]
 
     @app_commands.command(name="create-event", description="Create a new team event")
     @app_commands.describe(
         channel="Channel to post the RSVP message in",
+        rsvp_options="RSVP options (comma-separated, min 2)",
         recurrence="Does this event repeat?",
+        instances="How many upcoming instances to keep posted at once (default 1, max 10)",
     )
     @app_commands.choices(recurrence=[
         app_commands.Choice(name="One-off", value="none"),
         app_commands.Choice(name="Weekly", value="weekly"),
         app_commands.Choice(name="Monthly", value="monthly"),
     ])
+    @app_commands.autocomplete(rsvp_options=_rsvp_autocomplete)
     async def create_event(
         self,
         interaction: discord.Interaction,
         channel: discord.TextChannel,
+        rsvp_options: str = "Yes, No, Maybe",
         recurrence: app_commands.Choice[str] = None,
+        instances: int = 1,
     ) -> None:
         rec = None if recurrence is None or recurrence.value == "none" else recurrence.value
-        await interaction.response.send_modal(EventCreateModal(channel, rec))
+        instances = max(1, min(instances, 10))
+        if rec is None:
+            instances = 1
+        await interaction.response.send_modal(EventCreateModal(channel, rec, instances, rsvp_options))
 
     async def _event_autocomplete(
         self, interaction: discord.Interaction, current: str
@@ -376,9 +485,17 @@ class Events(commands.Cog):
         await interaction.response.send_modal(EventEditModal(event))
 
     @app_commands.command(name="cancel-event", description="Cancel one of your events")
-    @app_commands.describe(event_id="Event to cancel")
+    @app_commands.describe(
+        event_id="Event to cancel",
+        entire_series="Cancel all instances of this recurring event (default: this instance only)",
+    )
     @app_commands.autocomplete(event_id=_event_autocomplete)
-    async def cancel_event(self, interaction: discord.Interaction, event_id: int) -> None:
+    async def cancel_event(
+        self,
+        interaction: discord.Interaction,
+        event_id: int,
+        entire_series: bool = False,
+    ) -> None:
         con = interaction.client.con
         event = db.get_event(con, event_id)
         if event is None or event["status"] != "active":
@@ -391,33 +508,41 @@ class Events(commands.Cog):
             return
 
         await interaction.response.defer(ephemeral=True)
-        db.cancel_event(con, event_id)
-        event = db.get_event(con, event_id)
-        rsvps = db.get_rsvps_for_event(con, event_id)
-        options = json.loads(event["rsvp_options"])
-        embed = build_event_embed(event, rsvps)
-        view = RSVPView(event_id, options, disabled=True)
 
-        try:
-            channel = interaction.client.get_channel(int(event["channel_id"]))
-            if channel and event["message_id"]:
-                msg = await channel.fetch_message(int(event["message_id"]))
-                await msg.edit(embed=embed, view=view)
-        except discord.NotFound:
-            pass
+        events_to_cancel = (
+            db.get_active_events_in_group(con, event["recurrence_group_id"])
+            if entire_series and event["recurrence_group_id"]
+            else [event]
+        )
 
-        if event["guild_scheduled_event_id"]:
-            try:
-                scheduled = await interaction.guild.fetch_scheduled_event(
-                    int(event["guild_scheduled_event_id"])
-                )
-                await scheduled.cancel()
-            except discord.HTTPException:
-                pass
+        for ev in events_to_cancel:
+            db.cancel_event(con, ev["id"])
+
+            channel = interaction.client.get_channel(int(ev["channel_id"]))
+            if channel and ev["message_id"]:
+                try:
+                    msg = await channel.fetch_message(int(ev["message_id"]))
+                    await msg.delete()
+                except (discord.NotFound, discord.HTTPException):
+                    pass
+
+            if ev["guild_scheduled_event_id"]:
+                try:
+                    scheduled = await interaction.guild.fetch_scheduled_event(
+                        int(ev["guild_scheduled_event_id"])
+                    )
+                    await scheduled.cancel()
+                except (discord.HTTPException, ValueError):
+                    pass
+
+        # Spawn a replacement only when cancelling a single instance of a recurring series
+        if not entire_series and event["recurrence"] and event["recurrence_group_id"]:
+            await self._spawn_next_recurrence(event)
 
         await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
+        label = "series" if entire_series and event["recurrence_group_id"] else "event"
         await interaction.followup.send(
-            f"Event **{event['name']}** has been cancelled.", ephemeral=True
+            f"**{event['name']}** {label} cancelled.", ephemeral=True
         )
 
     @app_commands.command(name="schedule", description="Post or update the upcoming events list here")

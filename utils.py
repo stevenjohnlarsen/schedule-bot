@@ -16,8 +16,6 @@ def build_event_embed(event: sqlite3.Row, rsvps: list[sqlite3.Row]) -> discord.E
     options = json.loads(event["rsvp_options"])
     dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
     dt_end = dt + timedelta(minutes=event["duration_minutes"])
-    discord_ts = discord.utils.format_dt(dt, style="F")
-    discord_ts_end = discord.utils.format_dt(dt_end, style="t")
 
     colour = discord.Color.red() if event["status"] == "cancelled" else discord.Color.green()
     embed = discord.Embed(title=event["name"], colour=colour)
@@ -25,15 +23,20 @@ def build_event_embed(event: sqlite3.Row, rsvps: list[sqlite3.Row]) -> discord.E
     if event["description"]:
         embed.description = event["description"]
 
-    embed.add_field(name="When", value=discord_ts, inline=True)
-    embed.add_field(name="Where", value=event["location"] or "TBD", inline=True)
-    embed.add_field(name="Ends", value=discord_ts_end, inline=True)
+    if event["image_url"]:
+        embed.set_image(url=event["image_url"])
+
+    time_value = f"{discord.utils.format_dt(dt, style='F')} → {discord.utils.format_dt(dt_end, style='t')}"
+    embed.add_field(name="When", value=time_value, inline=False)
 
     if event["recurrence"]:
-        embed.add_field(name="Repeats", value=event["recurrence"].capitalize(), inline=True)
+        embed.add_field(name="Repeats", value=event["recurrence"].capitalize(), inline=False)
 
     if event["status"] == "cancelled":
         embed.add_field(name="Status", value="CANCELLED", inline=False)
+
+    # Blank separator before RSVP section
+    embed.add_field(name="​", value="​", inline=False)
 
     rsvp_by_option: dict[str, list[str]] = {opt: [] for opt in options}
     for rsvp in rsvps:
@@ -45,7 +48,6 @@ def build_event_embed(event: sqlite3.Row, rsvps: list[sqlite3.Row]) -> discord.E
         value = "\n".join(names) if names else "_No one yet_"
         embed.add_field(name=f"{opt} ({count})", value=value, inline=True)
 
-    embed.set_footer(text=f"Event ID: {event['id']}")
     return embed
 
 
@@ -70,11 +72,15 @@ def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
                 counts[rsvp["option"]] += 1
 
         counts_str = "  |  ".join(f"{opt}: {n}" for opt, n in counts.items())
-        location = event["location"] or "TBD"
         recurrence = f" ↻ {event['recurrence'].capitalize()}" if event["recurrence"] else ""
+        if event["guild_scheduled_event_id"]:
+            event_url = f"https://discord.com/events/{event['guild_id']}/{event['guild_scheduled_event_id']}"
+            title = f"[{event['name']}]({event_url}){recurrence}"
+        else:
+            title = f"{event['name']}{recurrence}"
         embed.add_field(
-            name=f"{event['name']}{recurrence}",
-            value=f"{discord_ts}\n{location}\n{counts_str}",
+            name=title,
+            value=f"{discord_ts}\n{counts_str}",
             inline=False,
         )
 
