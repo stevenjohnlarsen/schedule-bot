@@ -29,11 +29,7 @@ class RugbyBot(commands.Bot):
             options = json.loads(event["rsvp_options"])
             self.add_view(views.RSVPView(event["id"], options))
 
-        guild_id = os.getenv("GUILD_ID")
-        if guild_id:
-            guild = discord.Object(id=int(guild_id))
-            self.tree.copy_global_to(guild=guild)
-            await self.tree.sync(guild=guild)
+        await self.tree.sync()
 
     async def on_ready(self) -> None:
         print(f"Logged in as {self.user} (ID: {self.user.id})")
