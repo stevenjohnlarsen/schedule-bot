@@ -122,6 +122,15 @@ class EventCreateModal(discord.ui.Modal, title="Create Event"):
             )
             return
 
+        perms = self.target_channel.permissions_for(interaction.guild.me)
+        if not perms.view_channel or not perms.send_messages:
+            await interaction.response.send_message(
+                f"I don't have permission to post in {self.target_channel.mention}. "
+                "Please grant me **View Channel** and **Send Messages** in that channel.",
+                ephemeral=True,
+            )
+            return
+
         await interaction.response.defer(ephemeral=True)
         con = interaction.client.con
         name = self.event_name.value.strip()
