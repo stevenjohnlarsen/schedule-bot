@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 import discord
@@ -51,9 +51,46 @@ def build_event_embed(event: sqlite3.Row, rsvps: list[sqlite3.Row]) -> discord.E
     return embed
 
 
+def _rsvp_counts_str(event: sqlite3.Row, con: sqlite3.Connection) -> str:
+    rsvps = db.get_rsvps_for_event(con, event["id"])
+    options = json.loads(event["rsvp_options"])
+    counts = {opt: 0 for opt in options}
+    for rsvp in rsvps:
+        if rsvp["option"] in counts:
+            counts[rsvp["option"]] += 1
+    return "  |  ".join(f"{opt}: {n}" for opt, n in counts.items())
+
+
+def _event_line(event: sqlite3.Row, dt: datetime, con: sqlite3.Connection, show_date: bool) -> str:
+    time_str = discord.utils.format_dt(dt, style="t")
+    relative_str = discord.utils.format_dt(dt, style="R")
+    recurrence = f" ↻ {event['recurrence'].capitalize()}" if event["recurrence"] else ""
+
+    if event["message_id"]:
+        event_url = f"https://discord.com/channels/{event['guild_id']}/{event['channel_id']}/{event['message_id']}"
+        name = f"[{event['name']}]({event_url})"
+    else:
+        name = event["name"]
+
+    date_prefix = f"{dt.strftime('%b')} {dt.day} " if show_date else ""
+    counts_str = _rsvp_counts_str(event, con)
+    return f"{date_prefix}{time_str} {name}{recurrence} · {relative_str}\n> {counts_str}"
+
+
+def _day_header(dt: datetime, today: date) -> str:
+    delta_days = (dt.date() - today).days
+    if delta_days == 0:
+        label = "Today"
+    elif delta_days == 1:
+        label = "Tomorrow"
+    else:
+        label = dt.strftime("%A")
+    return f"{label} [{dt.strftime('%b')} {dt.day}]"
+
+
 def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> discord.Embed:
     embed = discord.Embed(
-        title="Upcoming Events",
+        title="📃 Event Listings",
         colour=discord.Color.blurple(),
     )
 
@@ -61,29 +98,25 @@ def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
         embed.description = "_No upcoming events._"
         return embed
 
+    now = datetime.now(timezone.utc)
+    week_cutoff = now + timedelta(days=7)
+
+    lines: list[str] = []
+    current_group: str | None = None
+
     for event in events:
         dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
-        discord_ts = discord.utils.format_dt(dt, style="f")
-        rsvps = db.get_rsvps_for_event(con, event["id"])
-        options = json.loads(event["rsvp_options"])
-        counts = {opt: 0 for opt in options}
-        for rsvp in rsvps:
-            if rsvp["option"] in counts:
-                counts[rsvp["option"]] += 1
+        near = dt < week_cutoff
+        group_label = _day_header(dt, now.date()) if near else dt.strftime("%B")
 
-        counts_str = "  |  ".join(f"{opt}: {n}" for opt, n in counts.items())
-        recurrence = f" ↻ {event['recurrence'].capitalize()}" if event["recurrence"] else ""
-        if event["message_id"]:
-            event_url = f"https://discord.com/channels/{event['guild_id']}/{event['channel_id']}/{event['message_id']}"
-            header = f"**[{event['name']}]({event_url})**{recurrence}"
-        else:
-            header = f"**{event['name']}**{recurrence}"
-        embed.add_field(
-            name="​",
-            value=f"{header}\n{discord_ts}\n{counts_str}",
-            inline=False,
-        )
+        if group_label != current_group:
+            lines.append(f"**{group_label}**")
+            current_group = group_label
 
+        lines.append(_event_line(event, dt, con, show_date=not near))
+
+    embed.description = "\n".join(lines)
+    embed.set_footer(text="Times shown in your local timezone")
     return embed
 
 

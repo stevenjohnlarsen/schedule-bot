@@ -34,6 +34,10 @@ class RugbyBot(commands.Bot):
             guild = discord.Object(id=int(guild_id))
             self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
+            # Wipe any leftover global commands for this token so the guild-scoped
+            # copies above don't show up twice in the command picker.
+            self.tree.clear_commands(guild=None)
+            await self.tree.sync()
         else:
             await self.tree.sync()
 
