@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
@@ -15,6 +16,8 @@ from discord.ext import commands, tasks
 import db
 from utils import build_event_embed, build_schedule_embed, refresh_schedule_messages
 from views import RSVPView
+
+log = logging.getLogger(__name__)
 
 DATETIME_HINT = "e.g. Saturday 2pm  /  5 July 14:00  /  next Friday 3pm"
 DURATION_HINT = "e.g. 90 minutes  /  2 hours  /  1h 30m"
@@ -81,6 +84,26 @@ async def _reopen_with_error(
     )
 
 
+async def _on_modal_error(
+    interaction: discord.Interaction, modal_name: str, error: Exception
+) -> None:
+    log.error(
+        "Unhandled error in %s (guild=%s user=%s)",
+        modal_name,
+        interaction.guild_id,
+        interaction.user.id,
+        exc_info=error,
+    )
+    message = "Something went wrong submitting that. Please try again."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        pass
+
+
 RSVP_PRESETS = [
     "Yes, No, Maybe",
     "Playing, Watching, Can't make it",
@@ -134,6 +157,9 @@ class EventCreateModal(discord.ui.Modal, title="Create Event"):
         return EventCreateModal(
             self.target_channel, self.recurrence, self.instances, self._rsvp_options, self.tz_name
         )
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
+        await _on_modal_error(interaction, "EventCreateModal", error)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         dt = parse_datetime(self.event_datetime.value, self.tz_name)
@@ -239,11 +265,16 @@ class EventCreateModal(discord.ui.Modal, title="Create Event"):
                 )
                 db.set_event_scheduled_id(con, event_id, str(scheduled.id))
             except discord.HTTPException as e:
-                print(f"Failed to create Discord scheduled event: {e}")
+                log.warning("Failed to create Discord scheduled event for event %s: %s", event_id, e)
 
             if self.recurrence and i < self.instances - 1:
                 instance_dt = _next_dt(instance_dt, self.recurrence)
 
+        log.info(
+            "Event %r (id=%s) created by user=%s in guild=%s channel=%s (instances=%d, recurrence=%s)",
+            name, first_id, interaction.user.id, interaction.guild_id, self.target_channel.id,
+            self.instances, self.recurrence,
+        )
         await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
         await interaction.followup.send(
             f"Event **{name}** created in {self.target_channel.mention}!"
@@ -292,6 +323,9 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
 
     def _retry(self) -> "EventEditModal":
         return EventEditModal(self.event_row, self.tz_name)
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
+        await _on_modal_error(interaction, "EventEditModal", error)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         dt = parse_datetime(self.event_datetime.value, self.tz_name)
@@ -358,6 +392,7 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
             except discord.HTTPException:
                 pass
 
+        log.info("Event %s edited by user=%s in guild=%s", event_id, interaction.user.id, interaction.guild_id)
         await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
         await interaction.followup.send("Event updated!", ephemeral=True)
 
@@ -377,6 +412,7 @@ class Events(commands.Cog):
         expired = db.get_events_to_expire(self.bot.con)
         for event in expired:
             db.expire_event(self.bot.con, event["id"])
+            log.info("Event %s (%r) expired in guild=%s", event["id"], event["name"], event["guild_id"])
 
             channel = self.bot.get_channel(int(event["channel_id"]))
             if channel and event["message_id"]:
@@ -386,7 +422,7 @@ class Events(commands.Cog):
                 except discord.NotFound:
                     pass
                 except discord.HTTPException as e:
-                    print(f"Failed to delete expired event message: {e}")
+                    log.warning("Failed to delete expired event message for event %s: %s", event["id"], e)
 
             if event["guild_scheduled_event_id"]:
                 try:
@@ -459,6 +495,10 @@ class Events(commands.Cog):
             embed = build_event_embed(new_event, [])
             msg = await channel.send(embed=embed, view=view)
             db.set_event_message_id(self.bot.con, new_id, str(msg.id))
+            log.info(
+                "Spawned next %s recurrence for group=%s: event %s at %s",
+                event["recurrence"], group_id, new_id, next_dt.isoformat(),
+            )
 
             if guild:
                 try:
@@ -472,7 +512,7 @@ class Events(commands.Cog):
                     )
                     db.set_event_scheduled_id(self.bot.con, new_id, str(scheduled.id))
                 except discord.HTTPException as e:
-                    print(f"Failed to create recurring Discord scheduled event: {e}")
+                    log.warning("Failed to create recurring Discord scheduled event for event %s: %s", new_id, e)
 
             base_dt = next_dt
 
@@ -600,8 +640,13 @@ class Events(commands.Cog):
         if not entire_series and event["recurrence"] and event["recurrence_group_id"]:
             await self._spawn_next_recurrence(event)
 
-        await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
         label = "series" if entire_series and event["recurrence_group_id"] else "event"
+        log.info(
+            "Event %s %s %s (%d instance(s)) cancelled by user=%s in guild=%s",
+            event["id"], label, [ev["id"] for ev in events_to_cancel], len(events_to_cancel),
+            interaction.user.id, interaction.guild_id,
+        )
+        await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
         await interaction.followup.send(
             f"**{event['name']}** {label} cancelled.", ephemeral=True
         )
@@ -627,6 +672,7 @@ class Events(commands.Cog):
 
         msg = await interaction.channel.send(embed=embed)
         db.set_upcoming_message(con, guild_id, channel_id, str(msg.id))
+        log.info("Schedule list posted in guild=%s channel=%s by user=%s", guild_id, channel_id, interaction.user.id)
         await interaction.response.send_message(
             "Schedule posted!", ephemeral=True
         )
@@ -657,6 +703,7 @@ class Events(commands.Cog):
             return
 
         db.set_guild_timezone(interaction.client.con, str(interaction.guild_id), timezone)
+        log.info("Guild %s timezone set to %s by user=%s", interaction.guild_id, timezone, interaction.user.id)
         await interaction.response.send_message(
             f"Timezone set to **{timezone}**. Event times you type from now on will be "
             "interpreted in this zone.",

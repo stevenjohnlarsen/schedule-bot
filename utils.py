@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,8 @@ import db
 
 if TYPE_CHECKING:
     import sqlite3
+
+log = logging.getLogger(__name__)
 
 
 def build_event_embed(event: sqlite3.Row, rsvps: list[sqlite3.Row]) -> discord.Embed:
@@ -132,11 +135,20 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
     for row in rows:
         channel = bot.get_channel(int(row["channel_id"]))
         if channel is None:
+            log.warning("Schedule channel %s in guild=%s not found, skipping refresh", row["channel_id"], guild_id)
             continue
         try:
             message = await channel.fetch_message(int(row["message_id"]))
             await message.edit(embed=embed)
         except discord.NotFound:
+            log.warning(
+                "Schedule message %s in guild=%s channel=%s was deleted externally, forgetting it",
+                row["message_id"], guild_id, row["channel_id"],
+            )
             db.delete_upcoming_message(bot.con, guild_id, str(row["channel_id"]))
-        except discord.HTTPException:
+        except discord.HTTPException as e:
+            log.warning(
+                "Failed to refresh schedule message %s in guild=%s channel=%s: %s",
+                row["message_id"], guild_id, row["channel_id"], e,
+            )
             continue

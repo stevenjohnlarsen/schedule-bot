@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import TYPE_CHECKING
 
 import discord
@@ -10,6 +11,8 @@ from utils import build_event_embed, refresh_schedule_messages
 
 if TYPE_CHECKING:
     pass
+
+log = logging.getLogger(__name__)
 
 
 class RSVPButton(discord.ui.Button):
@@ -44,6 +47,7 @@ class RSVPButton(discord.ui.Button):
         embed = build_event_embed(event, rsvps)
         view = RSVPView(event_id, [btn.label for btn in self.view.children if isinstance(btn, RSVPButton)])
 
+        log.info("User %s RSVPed %r for event %s", interaction.user.id, option, event_id)
         await interaction.response.send_message(f"You RSVPed as **{option}**!", ephemeral=True)
         await interaction.message.edit(embed=embed, view=view)
 
@@ -121,6 +125,7 @@ class DeleteButton(discord.ui.Button):
         except discord.HTTPException:
             pass
 
+        log.info("Event %s deleted by user=%s via RSVP message", event_id, interaction.user.id)
         await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
         await interaction.followup.send(f"**{event['name']}** cancelled.", ephemeral=True)
 
@@ -132,3 +137,22 @@ class RSVPView(discord.ui.View):
             self.add_item(RSVPButton(label=option, event_id=event_id, disabled=disabled))
         self.add_item(EditButton(event_id=event_id, disabled=disabled))
         self.add_item(DeleteButton(event_id=event_id, disabled=disabled))
+
+    async def on_error(
+        self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item
+    ) -> None:
+        log.error(
+            "Unhandled error in RSVPView item %r (guild=%s user=%s)",
+            item,
+            interaction.guild_id,
+            interaction.user.id,
+            exc_info=error,
+        )
+        message = "Something went wrong. Please try again."
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(message, ephemeral=True)
+            else:
+                await interaction.response.send_message(message, ephemeral=True)
+        except discord.HTTPException:
+            pass

@@ -1,6 +1,9 @@
 import json
+import logging
 import sqlite3
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 
 def init_db(db_path: str) -> None:
@@ -53,18 +56,24 @@ def init_db(db_path: str) -> None:
     con.close()
 
 
+def _add_column(con: sqlite3.Connection, table: str, column_def: str) -> None:
+    column_name = column_def.split()[0]
+    log.info("Migrating schema: adding column %s.%s", table, column_name)
+    con.execute(f"ALTER TABLE {table} ADD COLUMN {column_def}")
+
+
 def _migrate(con: sqlite3.Connection) -> None:
     existing = {row[1] for row in con.execute("PRAGMA table_info(events)")}
     if "duration_minutes" not in existing:
-        con.execute("ALTER TABLE events ADD COLUMN duration_minutes INTEGER NOT NULL DEFAULT 120")
+        _add_column(con, "events", "duration_minutes INTEGER NOT NULL DEFAULT 120")
     if "recurrence" not in existing:
-        con.execute("ALTER TABLE events ADD COLUMN recurrence TEXT")
+        _add_column(con, "events", "recurrence TEXT")
     if "recurrence_group_id" not in existing:
-        con.execute("ALTER TABLE events ADD COLUMN recurrence_group_id TEXT")
+        _add_column(con, "events", "recurrence_group_id TEXT")
     if "recurrence_instances" not in existing:
-        con.execute("ALTER TABLE events ADD COLUMN recurrence_instances INTEGER NOT NULL DEFAULT 1")
+        _add_column(con, "events", "recurrence_instances INTEGER NOT NULL DEFAULT 1")
     if "image_url" not in existing:
-        con.execute("ALTER TABLE events ADD COLUMN image_url TEXT")
+        _add_column(con, "events", "image_url TEXT")
 
 
 def get_connection(db_path: str) -> sqlite3.Connection:
