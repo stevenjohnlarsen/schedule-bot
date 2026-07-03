@@ -1,0 +1,65 @@
+# Bot Commands
+
+## /create-event
+
+Opens a form to create a new event and post its RSVP message.
+
+**Command options:**
+- `channel` — the channel to post the RSVP message in.
+- `rsvp_options` — comma-separated list of RSVP choices (min 2). Autocompletes with presets: `Yes, No, Maybe` / `Playing, Watching, Can't make it` / `Going, Not Going` / `Available, Unavailable, Maybe`. You can also type your own.
+- `recurrence` — `One-off`, `Weekly`, or `Monthly`.
+- `instances` — how many upcoming occurrences to keep posted at once for a recurring event (1–10, default 1). As one instance expires or is cancelled, the next one is automatically posted to keep this many active.
+
+**Form fields (after running the command):**
+- `Event Name`
+- `When?` — natural language, e.g. `Saturday 2pm`, `5 July 14:00`, `next Friday 3pm`. Interpreted in the server's timezone (see `/set-timezone`, default `UTC`).
+- `Duration` — e.g. `90 minutes`, `2 hours`, `1h 30m`
+- `Description` (optional)
+- `Image URL` (optional) — shown as the embed image
+
+The event date must be in the future.
+
+## /edit-event
+
+Edit one of your own active events. Autocompletes to a list of events you created.
+
+Opens a pre-filled form with the same fields as `/create-event` (minus channel/RSVP options/recurrence — those can't be changed after creation). Updates the RSVP message and the linked Discord scheduled event in place.
+
+**Only the event's creator can edit it.**
+
+## /cancel-event
+
+Cancel one of your own active events. Autocompletes to a list of events you created.
+
+**Command options:**
+- `event_id` — the event to cancel.
+- `entire_series` — `true` cancels every future instance of a recurring event; default (`false`) cancels only this one instance (and, if recurring, immediately posts the next instance to keep the pool full).
+
+**Only the event's creator can cancel it.**
+
+## /set-timezone
+
+Sets the timezone used to interpret event times typed into `/create-event` and `/edit-event` forms in this server (default: `UTC`).
+
+**Command options:**
+- `timezone` — an IANA timezone name, e.g. `Pacific/Auckland`, `Australia/Sydney`, `Europe/London`. Autocompletes as you type.
+
+Requires **Manage Server** permission. Discord always displays event times to each viewer in their own local time regardless of this setting — it only controls how the bot interprets what you *type* when creating or editing an event.
+
+## /schedule
+
+Posts an "Upcoming Events" list in the current channel, showing all active events grouped by day (for the coming week) and by month (further out), with RSVP counts and a link to each event's RSVP message.
+
+Running `/schedule` again in the same channel deletes the old list and reposts a fresh one — the list is also auto-refreshed any time an event is created, edited, cancelled, or RSVPed to, so it stays at the bottom of the channel.
+
+## RSVP message buttons
+
+Every event's RSVP message has:
+- **One button per RSVP option** (e.g. Yes / No / Maybe) — anyone can click to RSVP. Clicking again changes your existing RSVP.
+- **Edit** — opens the same form as `/edit-event`. Creator only.
+- **Delete** — cancels the event, removes it from the schedule, cancels its Discord scheduled event, and deletes the RSVP message. Creator only.
+
+## Automatic behavior
+
+- Events expire automatically 5 minutes after checking past `event start time + duration`: the RSVP message is deleted, the linked Discord scheduled event is cancelled, and — if the event is recurring — the next instance in the series is posted.
+- Every event also gets a matching native Discord "Scheduled Event" that mirrors its time and name.

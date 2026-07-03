@@ -77,7 +77,8 @@ class EditButton(discord.ui.Button):
             await interaction.response.send_message("Only the event creator can edit this.", ephemeral=True)
             return
 
-        await interaction.response.send_modal(EventEditModal(event))
+        tz_name = db.get_guild_timezone(con, str(interaction.guild_id))
+        await interaction.response.send_modal(EventEditModal(event, tz_name))
 
 
 class DeleteButton(discord.ui.Button):

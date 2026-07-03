@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 import dateparser
 import discord
@@ -21,13 +22,18 @@ DURATION_HINT = "e.g. 90 minutes  /  2 hours  /  1h 30m"
 _DATEPARSER_SETTINGS = {
     "PREFER_DATES_FROM": "future",
     "RETURN_AS_TIMEZONE_AWARE": True,
-    "TIMEZONE": "UTC",
     "TO_TIMEZONE": "UTC",
+    # Matches the day-first format the edit modal displays and re-submits (%d/%m/%Y),
+    # otherwise ambiguous numeric dates like 12/07/2026 get parsed as MDY (Dec 7 instead of 12 July).
+    "DATE_ORDER": "DMY",
 }
 
+_ALL_TIMEZONES = sorted(available_timezones())
 
-def parse_datetime(value: str) -> datetime | None:
-    return dateparser.parse(value.strip(), settings=_DATEPARSER_SETTINGS)
+
+def parse_datetime(value: str, tz_name: str = "UTC") -> datetime | None:
+    settings = {**_DATEPARSER_SETTINGS, "TIMEZONE": tz_name}
+    return dateparser.parse(value.strip(), settings=settings)
 
 
 def _next_dt(dt: datetime, recurrence: str) -> datetime:
@@ -44,6 +50,35 @@ def parse_duration(value: str) -> int | None:
         return None
     return max(1, round(seconds / 60))
 
+
+_MODAL_FIELD_NAMES = ("event_name", "event_datetime", "duration", "description", "image_url")
+
+
+class _RetryView(discord.ui.View):
+    # Discord only allows a modal to be opened in response to a component interaction,
+    # not directly in response to a modal submission — so the retry has to go through a button.
+    def __init__(self, retry_modal: discord.ui.Modal) -> None:
+        super().__init__(timeout=300)
+        self._retry_modal = retry_modal
+
+    @discord.ui.button(label="Try Again", style=discord.ButtonStyle.primary)
+    async def retry(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(self._retry_modal)
+        self.stop()
+
+
+async def _reopen_with_error(
+    interaction: discord.Interaction,
+    source: discord.ui.Modal,
+    retry_modal: discord.ui.Modal,
+    error_message: str,
+) -> None:
+    # Pre-fill the retry modal instead of dropping the user's input on error.
+    for field in _MODAL_FIELD_NAMES:
+        getattr(retry_modal, field).default = getattr(source, field).value
+    await interaction.response.send_message(
+        error_message, view=_RetryView(retry_modal), ephemeral=True
+    )
 
 
 RSVP_PRESETS = [
@@ -85,33 +120,41 @@ class EventCreateModal(discord.ui.Modal, title="Create Event"):
         recurrence: str | None,
         instances: int = 1,
         rsvp_options: str = "Yes, No, Maybe",
+        tz_name: str = "UTC",
     ) -> None:
         super().__init__()
         self.target_channel = channel
         self.recurrence = recurrence
         self.instances = instances
         self._rsvp_options = rsvp_options
+        self.tz_name = tz_name
+        self.event_datetime.placeholder = f"{DATETIME_HINT}  ({tz_name})"
+
+    def _retry(self) -> "EventCreateModal":
+        return EventCreateModal(
+            self.target_channel, self.recurrence, self.instances, self._rsvp_options, self.tz_name
+        )
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        dt = parse_datetime(self.event_datetime.value)
+        dt = parse_datetime(self.event_datetime.value, self.tz_name)
         if dt is None:
-            await interaction.response.send_message(
+            await _reopen_with_error(
+                interaction, self, self._retry(),
                 "Couldn't understand that date. Try something like `Saturday 2pm` or `5 July 14:00`.",
-                ephemeral=True,
             )
             return
 
         if dt <= datetime.now(tz=timezone.utc):
-            await interaction.response.send_message(
-                "The event date must be in the future.", ephemeral=True
+            await _reopen_with_error(
+                interaction, self, self._retry(), "The event date must be in the future."
             )
             return
 
         duration_mins = parse_duration(self.duration.value)
         if duration_mins is None:
-            await interaction.response.send_message(
+            await _reopen_with_error(
+                interaction, self, self._retry(),
                 "Couldn't understand that duration. Try something like `90 minutes` or `2 hours`.",
-                ephemeral=True,
             )
             return
 
@@ -234,36 +277,42 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
         required=False,
     )
 
-    def __init__(self, event: sqlite3.Row) -> None:
+    def __init__(self, event: sqlite3.Row, tz_name: str = "UTC") -> None:
         super().__init__()
         self.event_row = event
-        stored_dt = datetime.fromisoformat(event["event_datetime"])
+        self.tz_name = tz_name
+        stored_dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
+        local_dt = stored_dt.astimezone(ZoneInfo(tz_name))
         self.event_name.default = event["name"]
-        self.event_datetime.default = stored_dt.strftime("%d/%m/%Y %H:%M")
+        self.event_datetime.default = local_dt.strftime("%d/%m/%Y %H:%M")
+        self.event_datetime.placeholder = f"{DATETIME_HINT}  ({tz_name})"
         self.duration.default = f"{event['duration_minutes']} minutes"
         self.description.default = event["description"] or ""
         self.image_url.default = event["image_url"] or ""
 
+    def _retry(self) -> "EventEditModal":
+        return EventEditModal(self.event_row, self.tz_name)
+
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        dt = parse_datetime(self.event_datetime.value)
+        dt = parse_datetime(self.event_datetime.value, self.tz_name)
         if dt is None:
-            await interaction.response.send_message(
+            await _reopen_with_error(
+                interaction, self, self._retry(),
                 "Couldn't understand that date. Try something like `Saturday 2pm` or `5 July 14:00`.",
-                ephemeral=True,
             )
             return
 
         if dt <= datetime.now(tz=timezone.utc):
-            await interaction.response.send_message(
-                "The event date must be in the future.", ephemeral=True
+            await _reopen_with_error(
+                interaction, self, self._retry(), "The event date must be in the future."
             )
             return
 
         duration_mins = parse_duration(self.duration.value)
         if duration_mins is None:
-            await interaction.response.send_message(
+            await _reopen_with_error(
+                interaction, self, self._retry(),
                 "Couldn't understand that duration. Try something like `90 minutes` or `2 hours`.",
-                ephemeral=True,
             )
             return
 
@@ -461,7 +510,10 @@ class Events(commands.Cog):
         instances = max(1, min(instances, 10))
         if rec is None:
             instances = 1
-        await interaction.response.send_modal(EventCreateModal(channel, rec, instances, rsvp_options))
+        tz_name = db.get_guild_timezone(interaction.client.con, str(interaction.guild_id))
+        await interaction.response.send_modal(
+            EventCreateModal(channel, rec, instances, rsvp_options, tz_name)
+        )
 
     async def _event_autocomplete(
         self, interaction: discord.Interaction, current: str
@@ -490,7 +542,8 @@ class Events(commands.Cog):
                 "Only the event creator can edit this event.", ephemeral=True
             )
             return
-        await interaction.response.send_modal(EventEditModal(event))
+        tz_name = db.get_guild_timezone(interaction.client.con, str(interaction.guild_id))
+        await interaction.response.send_modal(EventEditModal(event, tz_name))
 
     @app_commands.command(name="cancel-event", description="Cancel one of your events")
     @app_commands.describe(
@@ -576,6 +629,38 @@ class Events(commands.Cog):
         db.set_upcoming_message(con, guild_id, channel_id, str(msg.id))
         await interaction.response.send_message(
             "Schedule posted!", ephemeral=True
+        )
+
+    async def _timezone_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        current_lower = current.lower()
+        matches = [tz for tz in _ALL_TIMEZONES if current_lower in tz.lower()]
+        return [app_commands.Choice(name=tz, value=tz) for tz in matches[:25]]
+
+    @app_commands.command(
+        name="set-timezone",
+        description="Set the timezone used to interpret event times typed in this server",
+    )
+    @app_commands.describe(timezone="IANA timezone name, e.g. Pacific/Auckland, Australia/Sydney, Europe/London")
+    @app_commands.default_permissions(manage_guild=True)
+    @app_commands.autocomplete(timezone=_timezone_autocomplete)
+    async def set_timezone(self, interaction: discord.Interaction, timezone: str) -> None:
+        try:
+            ZoneInfo(timezone)
+        except ZoneInfoNotFoundError:
+            await interaction.response.send_message(
+                f"Unknown timezone `{timezone}`. Pick one of the autocompleted IANA names, "
+                "e.g. `Pacific/Auckland`.",
+                ephemeral=True,
+            )
+            return
+
+        db.set_guild_timezone(interaction.client.con, str(interaction.guild_id), timezone)
+        await interaction.response.send_message(
+            f"Timezone set to **{timezone}**. Event times you type from now on will be "
+            "interpreted in this zone.",
+            ephemeral=True,
         )
 
 

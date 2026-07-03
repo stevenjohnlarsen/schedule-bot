@@ -42,6 +42,11 @@ def init_db(db_path: str) -> None:
             message_id TEXT NOT NULL,
             UNIQUE(guild_id, channel_id)
         );
+
+        CREATE TABLE IF NOT EXISTS guild_settings (
+            guild_id TEXT PRIMARY KEY,
+            timezone TEXT NOT NULL DEFAULT 'UTC'
+        );
     """)
     _migrate(con)
     con.commit()
@@ -252,5 +257,23 @@ def delete_upcoming_message(con: sqlite3.Connection, guild_id: str, channel_id: 
     con.execute(
         "DELETE FROM upcoming_messages WHERE guild_id = ? AND channel_id = ?",
         (guild_id, channel_id),
+    )
+    con.commit()
+
+
+def get_guild_timezone(con: sqlite3.Connection, guild_id: str) -> str:
+    row = con.execute(
+        "SELECT timezone FROM guild_settings WHERE guild_id = ?", (guild_id,)
+    ).fetchone()
+    return row["timezone"] if row else "UTC"
+
+
+def set_guild_timezone(con: sqlite3.Connection, guild_id: str, timezone: str) -> None:
+    con.execute(
+        """
+        INSERT INTO guild_settings (guild_id, timezone) VALUES (?, ?)
+        ON CONFLICT(guild_id) DO UPDATE SET timezone = excluded.timezone
+        """,
+        (guild_id, timezone),
     )
     con.commit()

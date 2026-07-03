@@ -68,13 +68,13 @@ def _event_line(event: sqlite3.Row, dt: datetime, con: sqlite3.Connection, show_
 
     if event["message_id"]:
         event_url = f"https://discord.com/channels/{event['guild_id']}/{event['channel_id']}/{event['message_id']}"
-        name = f"[{event['name']}]({event_url})"
+        name = f"[**{event['name']}**]({event_url})"
     else:
-        name = event["name"]
+        name = f"**{event['name']}**"
 
     date_prefix = f"{dt.strftime('%b')} {dt.day} " if show_date else ""
     counts_str = _rsvp_counts_str(event, con)
-    return f"{date_prefix}{time_str} {name}{recurrence} · {relative_str}\n> {counts_str}"
+    return f"> {date_prefix}{time_str} {name}{recurrence}  {relative_str}\n> {counts_str}"
 
 
 def _day_header(dt: datetime, today: date) -> str:
@@ -90,7 +90,7 @@ def _day_header(dt: datetime, today: date) -> str:
 
 def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> discord.Embed:
     embed = discord.Embed(
-        title="📃 Event Listings",
+        title="📋 Event Listings",
         colour=discord.Color.blurple(),
     )
 
@@ -101,7 +101,7 @@ def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
     now = datetime.now(timezone.utc)
     week_cutoff = now + timedelta(days=7)
 
-    lines: list[str] = []
+    lines: list[str] = ["_Times shown in your local timezone_", ""]
     current_group: str | None = None
 
     for event in events:
@@ -110,13 +110,14 @@ def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
         group_label = _day_header(dt, now.date()) if near else dt.strftime("%B")
 
         if group_label != current_group:
+            if current_group is not None:
+                lines.append("")
             lines.append(f"**{group_label}**")
             current_group = group_label
 
         lines.append(_event_line(event, dt, con, show_date=not near))
 
     embed.description = "\n".join(lines)
-    embed.set_footer(text="Times shown in your local timezone")
     return embed
 
 
@@ -133,14 +134,9 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
         if channel is None:
             continue
         try:
-            old_message = await channel.fetch_message(int(row["message_id"]))
-            await old_message.delete()
+            message = await channel.fetch_message(int(row["message_id"]))
+            await message.edit(embed=embed)
         except discord.NotFound:
-            pass
+            db.delete_upcoming_message(bot.con, guild_id, str(row["channel_id"]))
         except discord.HTTPException:
             continue
-        try:
-            new_message = await channel.send(embed=embed)
-            db.set_upcoming_message(bot.con, guild_id, str(row["channel_id"]), str(new_message.id))
-        except discord.HTTPException:
-            pass
