@@ -130,6 +130,25 @@ def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
     return embed
 
 
+async def post_or_move_schedule_message(
+    channel: discord.abc.Messageable, message_id: int, embed: discord.Embed
+) -> discord.Message:
+    # Edit in place if still the last message in the channel, otherwise delete and
+    # repost so the schedule list stays pinned to the bottom.
+    recent = [m async for m in channel.history(limit=1)]
+    if recent and recent[0].id == message_id:
+        await recent[0].edit(embed=embed)
+        return recent[0]
+
+    try:
+        old_message = await channel.fetch_message(message_id)
+        await old_message.delete()
+    except discord.NotFound:
+        pass
+
+    return await channel.send(embed=embed)
+
+
 async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
     rows = db.get_upcoming_messages(bot.con, guild_id)
     if not rows:
@@ -144,17 +163,11 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
             log.warning("Schedule channel %s in guild=%s not found, skipping refresh", row["channel_id"], guild_id)
             continue
         try:
-            message = await channel.fetch_message(int(row["message_id"]))
-            await message.edit(embed=embed)
-        except discord.NotFound:
-            log.warning(
-                "Schedule message %s in guild=%s channel=%s was deleted externally, forgetting it",
-                row["message_id"], guild_id, row["channel_id"],
-            )
-            db.delete_upcoming_message(bot.con, guild_id, str(row["channel_id"]))
+            message = await post_or_move_schedule_message(channel, int(row["message_id"]), embed)
         except discord.HTTPException as e:
             log.warning(
                 "Failed to refresh schedule message %s in guild=%s channel=%s: %s",
                 row["message_id"], guild_id, row["channel_id"], e,
             )
             continue
+        db.set_upcoming_message(bot.con, guild_id, str(row["channel_id"]), str(message.id))

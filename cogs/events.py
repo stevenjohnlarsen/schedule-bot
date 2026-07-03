@@ -14,7 +14,13 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import db
-from utils import build_event_embed, build_schedule_embed, can_manage_event, refresh_schedule_messages
+from utils import (
+    build_event_embed,
+    build_schedule_embed,
+    can_manage_event,
+    post_or_move_schedule_message,
+    refresh_schedule_messages,
+)
 from views import RSVPView
 
 log = logging.getLogger(__name__)
@@ -666,13 +672,10 @@ class Events(commands.Cog):
         existing = next((r for r in rows if r["channel_id"] == channel_id), None)
 
         if existing:
-            try:
-                old_msg = await interaction.channel.fetch_message(int(existing["message_id"]))
-                await old_msg.delete()
-            except (discord.NotFound, discord.HTTPException):
-                pass
+            msg = await post_or_move_schedule_message(interaction.channel, int(existing["message_id"]), embed)
+        else:
+            msg = await interaction.channel.send(embed=embed)
 
-        msg = await interaction.channel.send(embed=embed)
         db.set_upcoming_message(con, guild_id, channel_id, str(msg.id))
         log.info("Schedule list posted in guild=%s channel=%s by user=%s", guild_id, channel_id, interaction.user.id)
         await interaction.response.send_message(

@@ -262,14 +262,6 @@ def get_upcoming_messages(con: sqlite3.Connection, guild_id: str) -> list[sqlite
     ).fetchall()
 
 
-def delete_upcoming_message(con: sqlite3.Connection, guild_id: str, channel_id: str) -> None:
-    con.execute(
-        "DELETE FROM upcoming_messages WHERE guild_id = ? AND channel_id = ?",
-        (guild_id, channel_id),
-    )
-    con.commit()
-
-
 def get_guild_timezone(con: sqlite3.Connection, guild_id: str) -> str:
     row = con.execute(
         "SELECT timezone FROM guild_settings WHERE guild_id = ?", (guild_id,)
