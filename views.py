@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import discord
 
 import db
-from utils import build_event_embed, refresh_schedule_messages
+from utils import build_event_embed, can_manage_event, refresh_schedule_messages
 
 if TYPE_CHECKING:
     pass
@@ -77,8 +77,10 @@ class EditButton(discord.ui.Button):
         if event is None or event["status"] != "active":
             await interaction.response.send_message("This event is no longer active.", ephemeral=True)
             return
-        if str(interaction.user.id) != event["creator_id"]:
-            await interaction.response.send_message("Only the event creator can edit this.", ephemeral=True)
+        if not can_manage_event(interaction, event):
+            await interaction.response.send_message(
+                "Only the event creator or someone with Manage Server can edit this.", ephemeral=True
+            )
             return
 
         tz_name = db.get_guild_timezone(con, str(interaction.guild_id))
@@ -104,8 +106,10 @@ class DeleteButton(discord.ui.Button):
         if event is None or event["status"] != "active":
             await interaction.response.send_message("This event is no longer active.", ephemeral=True)
             return
-        if str(interaction.user.id) != event["creator_id"]:
-            await interaction.response.send_message("Only the event creator can delete this.", ephemeral=True)
+        if not can_manage_event(interaction, event):
+            await interaction.response.send_message(
+                "Only the event creator or someone with Manage Server can delete this.", ephemeral=True
+            )
             return
 
         await interaction.response.defer(ephemeral=True)

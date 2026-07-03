@@ -21,21 +21,21 @@ The event date must be in the future.
 
 ## /edit-event
 
-Edit one of your own active events. Autocompletes to a list of events you created.
+Edit an active event. Autocompletes to a list of events you created — or, if you have **Manage Server**, every active event in the server.
 
 Opens a pre-filled form with the same fields as `/create-event` (minus channel/RSVP options/recurrence — those can't be changed after creation). Updates the RSVP message and the linked Discord scheduled event in place.
 
-**Only the event's creator can edit it.**
+**Only the event's creator, or someone with Manage Server, can edit it.**
 
 ## /cancel-event
 
-Cancel one of your own active events. Autocompletes to a list of events you created.
+Cancel an active event. Autocompletes to a list of events you created — or, if you have **Manage Server**, every active event in the server.
 
 **Command options:**
 - `event_id` — the event to cancel.
 - `entire_series` — `true` cancels every future instance of a recurring event; default (`false`) cancels only this one instance (and, if recurring, immediately posts the next instance to keep the pool full).
 
-**Only the event's creator can cancel it.**
+**Only the event's creator, or someone with Manage Server, can cancel it.**
 
 ## /set-timezone
 
@@ -56,8 +56,8 @@ Running `/schedule` again in the same channel deletes the old list and reposts a
 
 Every event's RSVP message has:
 - **One button per RSVP option** (e.g. Yes / No / Maybe) — anyone can click to RSVP. Clicking again changes your existing RSVP.
-- **Edit** — opens the same form as `/edit-event`. Creator only.
-- **Delete** — cancels the event, removes it from the schedule, cancels its Discord scheduled event, and deletes the RSVP message. Creator only.
+- **Edit** — opens the same form as `/edit-event`. Creator or Manage Server only.
+- **Delete** — cancels the event, removes it from the schedule, cancels its Discord scheduled event, and deletes the RSVP message. Creator or Manage Server only.
 
 ## Automatic behavior
 

@@ -14,7 +14,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 import db
-from utils import build_event_embed, build_schedule_embed, refresh_schedule_messages
+from utils import build_event_embed, build_schedule_embed, can_manage_event, refresh_schedule_messages
 from views import RSVPView
 
 log = logging.getLogger(__name__)
@@ -558,10 +558,12 @@ class Events(commands.Cog):
     async def _event_autocomplete(
         self, interaction: discord.Interaction, current: str
     ) -> list[app_commands.Choice[int]]:
-        events = db.get_creator_active_events(
-            interaction.client.con,
-            guild_id=str(interaction.guild_id),
-            creator_id=str(interaction.user.id),
+        con = interaction.client.con
+        guild_id = str(interaction.guild_id)
+        events = (
+            db.get_active_events(con, guild_id)
+            if interaction.user.guild_permissions.manage_guild
+            else db.get_creator_active_events(con, guild_id=guild_id, creator_id=str(interaction.user.id))
         )
         return [
             app_commands.Choice(name=e["name"], value=e["id"])
@@ -569,7 +571,7 @@ class Events(commands.Cog):
             if current.lower() in e["name"].lower()
         ][:25]
 
-    @app_commands.command(name="edit-event", description="Edit one of your events")
+    @app_commands.command(name="edit-event", description="Edit an event (yours, or any event if you can Manage Server)")
     @app_commands.describe(event_id="Event to edit")
     @app_commands.autocomplete(event_id=_event_autocomplete)
     async def edit_event(self, interaction: discord.Interaction, event_id: int) -> None:
@@ -577,15 +579,15 @@ class Events(commands.Cog):
         if event is None or event["status"] != "active":
             await interaction.response.send_message("Event not found.", ephemeral=True)
             return
-        if event["creator_id"] != str(interaction.user.id):
+        if not can_manage_event(interaction, event):
             await interaction.response.send_message(
-                "Only the event creator can edit this event.", ephemeral=True
+                "Only the event creator or someone with Manage Server can edit this event.", ephemeral=True
             )
             return
         tz_name = db.get_guild_timezone(interaction.client.con, str(interaction.guild_id))
         await interaction.response.send_modal(EventEditModal(event, tz_name))
 
-    @app_commands.command(name="cancel-event", description="Cancel one of your events")
+    @app_commands.command(name="cancel-event", description="Cancel an event (yours, or any event if you can Manage Server)")
     @app_commands.describe(
         event_id="Event to cancel",
         entire_series="Cancel all instances of this recurring event (default: this instance only)",
@@ -602,9 +604,9 @@ class Events(commands.Cog):
         if event is None or event["status"] != "active":
             await interaction.response.send_message("Event not found.", ephemeral=True)
             return
-        if event["creator_id"] != str(interaction.user.id):
+        if not can_manage_event(interaction, event):
             await interaction.response.send_message(
-                "Only the event creator can cancel this event.", ephemeral=True
+                "Only the event creator or someone with Manage Server can cancel this event.", ephemeral=True
             )
             return
 

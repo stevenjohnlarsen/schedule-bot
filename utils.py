@@ -15,6 +15,12 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
+def can_manage_event(interaction: discord.Interaction, event: sqlite3.Row) -> bool:
+    if str(interaction.user.id) == event["creator_id"]:
+        return True
+    return interaction.user.guild_permissions.manage_guild
+
+
 def build_event_embed(event: sqlite3.Row, rsvps: list[sqlite3.Row]) -> discord.Embed:
     options = json.loads(event["rsvp_options"])
     dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
