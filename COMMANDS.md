@@ -25,6 +25,8 @@ Edit an active event. Autocompletes to a list of events you created — or, if y
 
 Opens a pre-filled form with the same fields as `/create-event` (minus channel/RSVP options/recurrence — those can't be changed after creation). Updates the RSVP message and the linked Discord scheduled event in place.
 
+For a recurring event, pass `apply_to_future: True` to apply the changes to this and every later active instance in the series (name, description, duration, and image apply identically; each instance's date/time shifts by the same amount you moved this one). Defaults to editing just this one instance.
+
 **Only the event's creator, or someone with Manage Server, can edit it.**
 
 ## /cancel-event
@@ -33,7 +35,7 @@ Cancel an active event. Autocompletes to a list of events you created — or, if
 
 **Command options:**
 - `event_id` — the event to cancel.
-- `entire_series` — `true` cancels every future instance of a recurring event; default (`false`) cancels only this one instance (and, if recurring, immediately posts the next instance to keep the pool full).
+- `apply_to_future` — `true` cancels this and every later active instance of a recurring event; default (`false`) cancels only this one instance (and, if recurring, immediately posts the next instance to keep the pool full).
 
 **Only the event's creator, or someone with Manage Server, can cancel it.**
 

@@ -289,6 +289,56 @@ class EventCreateModal(discord.ui.Modal, title="Create Event"):
         )
 
 
+async def _apply_event_edit(
+    interaction: discord.Interaction,
+    con: sqlite3.Connection,
+    event_row: sqlite3.Row,
+    name: str,
+    description: str,
+    image_url: str | None,
+    duration_mins: int,
+    dt: datetime,
+) -> None:
+    event_id = event_row["id"]
+    db.update_event(
+        con,
+        event_id=event_id,
+        name=name,
+        description=description,
+        location="",
+        event_datetime=dt.isoformat(),
+        duration_minutes=duration_mins,
+        image_url=image_url,
+    )
+
+    event = db.get_event(con, event_id)
+    rsvps = db.get_rsvps_for_event(con, event_id)
+    options = json.loads(event["rsvp_options"])
+    embed = build_event_embed(event, rsvps)
+    view = RSVPView(event_id, options)
+
+    try:
+        channel = interaction.client.get_channel(int(event["channel_id"]))
+        if channel and event["message_id"]:
+            msg = await channel.fetch_message(int(event["message_id"]))
+            await msg.edit(embed=embed, view=view)
+    except discord.NotFound:
+        pass
+
+    if event["guild_scheduled_event_id"]:
+        try:
+            scheduled = await interaction.guild.fetch_scheduled_event(
+                int(event["guild_scheduled_event_id"])
+            )
+            await scheduled.edit(
+                name=name,
+                start_time=dt,
+                end_time=dt + timedelta(minutes=duration_mins),
+            )
+        except discord.HTTPException:
+            pass
+
+
 class EventEditModal(discord.ui.Modal, title="Edit Event"):
     event_name = discord.ui.TextInput(label="Event Name", max_length=100)
     event_datetime = discord.ui.TextInput(
@@ -314,10 +364,11 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
         required=False,
     )
 
-    def __init__(self, event: sqlite3.Row, tz_name: str = "UTC") -> None:
-        super().__init__()
+    def __init__(self, event: sqlite3.Row, tz_name: str = "UTC", apply_to_future: bool = False) -> None:
+        super().__init__(title="Edit Event (this + future)" if apply_to_future else "Edit Event")
         self.event_row = event
         self.tz_name = tz_name
+        self.apply_to_future = apply_to_future
         stored_dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
         local_dt = stored_dt.astimezone(ZoneInfo(tz_name))
         self.event_name.default = event["name"]
@@ -328,7 +379,7 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
         self.image_url.default = event["image_url"] or ""
 
     def _retry(self) -> "EventEditModal":
-        return EventEditModal(self.event_row, self.tz_name)
+        return EventEditModal(self.event_row, self.tz_name, self.apply_to_future)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
         await _on_modal_error(interaction, "EventEditModal", error)
@@ -359,48 +410,41 @@ class EventEditModal(discord.ui.Modal, title="Edit Event"):
         await interaction.response.defer(ephemeral=True)
         con = interaction.client.con
         event_id = self.event_row["id"]
+        name = self.event_name.value.strip()
+        description = self.description.value.strip()
+        image_url = self.image_url.value.strip() or None
 
-        db.update_event(
-            con,
-            event_id=event_id,
-            name=self.event_name.value.strip(),
-            description=self.description.value.strip(),
-            location="",
-            event_datetime=dt.isoformat(),
-            duration_minutes=duration_mins,
-            image_url=self.image_url.value.strip() or None,
-        )
+        series_events = []
+        if self.apply_to_future and self.event_row["recurrence_group_id"]:
+            original_dt = datetime.fromisoformat(self.event_row["event_datetime"]).replace(tzinfo=timezone.utc)
+            delta = dt - original_dt
+            group_events = db.get_active_events_in_group(con, self.event_row["recurrence_group_id"])
+            series_events = [
+                e for e in group_events
+                if datetime.fromisoformat(e["event_datetime"]).replace(tzinfo=timezone.utc) >= original_dt
+            ]
 
-        event = db.get_event(con, event_id)
-        rsvps = db.get_rsvps_for_event(con, event_id)
-        options = json.loads(event["rsvp_options"])
-        embed = build_event_embed(event, rsvps)
-        view = RSVPView(event_id, options)
+        if series_events:
+            for ev in series_events:
+                if ev["id"] == event_id:
+                    ev_dt = dt
+                else:
+                    ev_dt = datetime.fromisoformat(ev["event_datetime"]).replace(tzinfo=timezone.utc) + delta
+                await _apply_event_edit(interaction, con, ev, name, description, image_url, duration_mins, ev_dt)
 
-        try:
-            channel = interaction.client.get_channel(int(event["channel_id"]))
-            if channel and event["message_id"]:
-                msg = await channel.fetch_message(int(event["message_id"]))
-                await msg.edit(embed=embed, view=view)
-        except discord.NotFound:
-            pass
-
-        if event["guild_scheduled_event_id"]:
-            try:
-                scheduled = await interaction.guild.fetch_scheduled_event(
-                    int(event["guild_scheduled_event_id"])
-                )
-                await scheduled.edit(
-                    name=self.event_name.value.strip(),
-                    start_time=dt,
-                    end_time=dt + timedelta(minutes=duration_mins),
-                )
-            except discord.HTTPException:
-                pass
-
-        log.info("Event %s edited by user=%s in guild=%s", event_id, interaction.user.id, interaction.guild_id)
-        await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
-        await interaction.followup.send("Event updated!", ephemeral=True)
+            log.info(
+                "Event series %s edited (%d instance(s)) by user=%s in guild=%s",
+                self.event_row["recurrence_group_id"], len(series_events), interaction.user.id, interaction.guild_id,
+            )
+            await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
+            await interaction.followup.send(
+                f"Updated {len(series_events)} events in the series!", ephemeral=True
+            )
+        else:
+            await _apply_event_edit(interaction, con, self.event_row, name, description, image_url, duration_mins, dt)
+            log.info("Event %s edited by user=%s in guild=%s", event_id, interaction.user.id, interaction.guild_id)
+            await refresh_schedule_messages(interaction.client, str(interaction.guild_id))
+            await interaction.followup.send("Event updated!", ephemeral=True)
 
 
 class Events(commands.Cog):
@@ -578,9 +622,14 @@ class Events(commands.Cog):
         ][:25]
 
     @app_commands.command(name="edit-event", description="Edit an event (yours, or any event if you can Manage Server)")
-    @app_commands.describe(event_id="Event to edit")
+    @app_commands.describe(
+        event_id="Event to edit",
+        apply_to_future="Apply changes to this and all future events in the series (default: this event only)",
+    )
     @app_commands.autocomplete(event_id=_event_autocomplete)
-    async def edit_event(self, interaction: discord.Interaction, event_id: int) -> None:
+    async def edit_event(
+        self, interaction: discord.Interaction, event_id: int, apply_to_future: bool = False
+    ) -> None:
         event = db.get_event(interaction.client.con, event_id)
         if event is None or event["status"] != "active":
             await interaction.response.send_message("Event not found.", ephemeral=True)
@@ -591,19 +640,19 @@ class Events(commands.Cog):
             )
             return
         tz_name = db.get_guild_timezone(interaction.client.con, str(interaction.guild_id))
-        await interaction.response.send_modal(EventEditModal(event, tz_name))
+        await interaction.response.send_modal(EventEditModal(event, tz_name, apply_to_future))
 
     @app_commands.command(name="cancel-event", description="Cancel an event (yours, or any event if you can Manage Server)")
     @app_commands.describe(
         event_id="Event to cancel",
-        entire_series="Cancel all instances of this recurring event (default: this instance only)",
+        apply_to_future="Cancel this and all future events in the series (default: this event only)",
     )
     @app_commands.autocomplete(event_id=_event_autocomplete)
     async def cancel_event(
         self,
         interaction: discord.Interaction,
         event_id: int,
-        entire_series: bool = False,
+        apply_to_future: bool = False,
     ) -> None:
         con = interaction.client.con
         event = db.get_event(con, event_id)
@@ -618,11 +667,15 @@ class Events(commands.Cog):
 
         await interaction.response.defer(ephemeral=True)
 
-        events_to_cancel = (
-            db.get_active_events_in_group(con, event["recurrence_group_id"])
-            if entire_series and event["recurrence_group_id"]
-            else [event]
-        )
+        if apply_to_future and event["recurrence_group_id"]:
+            original_dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
+            group_events = db.get_active_events_in_group(con, event["recurrence_group_id"])
+            events_to_cancel = [
+                e for e in group_events
+                if datetime.fromisoformat(e["event_datetime"]).replace(tzinfo=timezone.utc) >= original_dt
+            ]
+        else:
+            events_to_cancel = [event]
 
         for ev in events_to_cancel:
             db.cancel_event(con, ev["id"])
@@ -645,10 +698,10 @@ class Events(commands.Cog):
                     pass
 
         # Spawn a replacement only when cancelling a single instance of a recurring series
-        if not entire_series and event["recurrence"] and event["recurrence_group_id"]:
+        if not apply_to_future and event["recurrence"] and event["recurrence_group_id"]:
             await self._spawn_next_recurrence(event)
 
-        label = "series" if entire_series and event["recurrence_group_id"] else "event"
+        label = "series" if apply_to_future and event["recurrence_group_id"] else "event"
         log.info(
             "Event %s %s %s (%d instance(s)) cancelled by user=%s in guild=%s",
             event["id"], label, [ev["id"] for ev in events_to_cancel], len(events_to_cancel),
