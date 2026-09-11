@@ -102,20 +102,27 @@ def _day_header(dt: datetime, today: date) -> str:
 MAX_SCHEDULE_DESCRIPTION = 4000
 
 
-def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> discord.Embed:
+def build_schedule_embed(
+    events: list[sqlite3.Row], con: sqlite3.Connection, filter_channel_id: str | None = None
+) -> discord.Embed:
     embed = discord.Embed(
         title="📋 Event Listings",
         colour=discord.Color.blurple(),
     )
 
+    filter_note = f"_Showing events posted in <#{filter_channel_id}>_" if filter_channel_id else None
+
     if not events:
-        embed.description = "_No upcoming events._"
+        embed.description = filter_note + "\n\n_No upcoming events._" if filter_note else "_No upcoming events._"
         return embed
 
     now = datetime.now(timezone.utc)
     week_cutoff = now + timedelta(days=7)
 
-    lines: list[str] = ["_Times shown in your local timezone_", ""]
+    lines: list[str] = ["_Times shown in your local timezone_"]
+    if filter_note:
+        lines.append(filter_note)
+    lines.append("")
     current_group: str | None = None
     shown = 0
 
@@ -171,14 +178,22 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
     if not rows:
         return
 
-    events = db.get_active_events(bot.con, guild_id)
-    embed = build_schedule_embed(events, bot.con)
+    all_events = db.get_active_events(bot.con, guild_id)
 
     for row in rows:
         channel = bot.get_channel(int(row["channel_id"]))
         if channel is None:
             log.warning("Schedule channel %s in guild=%s not found, skipping refresh", row["channel_id"], guild_id)
             continue
+
+        filter_channel_id = row["filter_channel_id"]
+        events = (
+            [e for e in all_events if e["channel_id"] == filter_channel_id]
+            if filter_channel_id
+            else all_events
+        )
+        embed = build_schedule_embed(events, bot.con, filter_channel_id)
+
         try:
             message = await post_or_move_schedule_message(channel, int(row["message_id"]), embed)
         except discord.HTTPException as e:
@@ -187,4 +202,4 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
                 row["message_id"], guild_id, row["channel_id"], e,
             )
             continue
-        db.set_upcoming_message(bot.con, guild_id, str(row["channel_id"]), str(message.id))
+        db.set_upcoming_message(bot.con, guild_id, str(row["channel_id"]), str(message.id), filter_channel_id)

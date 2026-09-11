@@ -50,7 +50,9 @@ Requires **Manage Server** permission. Discord always displays event times to ea
 
 Posts an "Upcoming Events" list in the current channel, showing all active events grouped by day (for the coming week) and by month (further out), with RSVP counts and a link to each event's RSVP message.
 
-Running `/schedule` again in the same channel deletes the old list and reposts a fresh one — the list is also auto-refreshed any time an event is created, edited, cancelled, or RSVPed to, so it stays at the bottom of the channel.
+Optionally pass `channel` to only list events that were posted in that specific channel.
+
+Running `/schedule` again in the same channel deletes the old list and reposts a fresh one — the list is also auto-refreshed any time an event is created, edited, cancelled, or RSVPed to, so it stays at the bottom of the channel. The channel filter (if any) is remembered and preserved across those auto-refreshes.
 
 ## RSVP message buttons
 

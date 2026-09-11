@@ -660,13 +660,19 @@ class Events(commands.Cog):
         )
 
     @app_commands.command(name="schedule", description="Post or update the upcoming events list here")
-    async def schedule(self, interaction: discord.Interaction) -> None:
+    @app_commands.describe(channel="Only show events posted in this channel")
+    async def schedule(
+        self, interaction: discord.Interaction, channel: discord.TextChannel | None = None
+    ) -> None:
         con = interaction.client.con
         guild_id = str(interaction.guild_id)
         channel_id = str(interaction.channel_id)
+        filter_channel_id = str(channel.id) if channel else None
 
         events = db.get_active_events(con, guild_id)
-        embed = build_schedule_embed(events, con)
+        if filter_channel_id:
+            events = [e for e in events if e["channel_id"] == filter_channel_id]
+        embed = build_schedule_embed(events, con, filter_channel_id)
 
         rows = db.get_upcoming_messages(con, guild_id)
         existing = next((r for r in rows if r["channel_id"] == channel_id), None)
@@ -676,7 +682,7 @@ class Events(commands.Cog):
         else:
             msg = await interaction.channel.send(embed=embed)
 
-        db.set_upcoming_message(con, guild_id, channel_id, str(msg.id))
+        db.set_upcoming_message(con, guild_id, channel_id, str(msg.id), filter_channel_id)
         log.info("Schedule list posted in guild=%s channel=%s by user=%s", guild_id, channel_id, interaction.user.id)
         await interaction.response.send_message(
             "Schedule posted!", ephemeral=True

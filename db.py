@@ -75,6 +75,10 @@ def _migrate(con: sqlite3.Connection) -> None:
     if "image_url" not in existing:
         _add_column(con, "events", "image_url TEXT")
 
+    upcoming_existing = {row[1] for row in con.execute("PRAGMA table_info(upcoming_messages)")}
+    if "filter_channel_id" not in upcoming_existing:
+        _add_column(con, "upcoming_messages", "filter_channel_id TEXT")
+
 
 def get_connection(db_path: str) -> sqlite3.Connection:
     con = sqlite3.connect(db_path, check_same_thread=False)
@@ -244,14 +248,17 @@ def set_upcoming_message(
     guild_id: str,
     channel_id: str,
     message_id: str,
+    filter_channel_id: str | None = None,
 ) -> None:
     con.execute(
         """
-        INSERT INTO upcoming_messages (guild_id, channel_id, message_id)
-        VALUES (?, ?, ?)
-        ON CONFLICT(guild_id, channel_id) DO UPDATE SET message_id = excluded.message_id
+        INSERT INTO upcoming_messages (guild_id, channel_id, message_id, filter_channel_id)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(guild_id, channel_id) DO UPDATE SET
+            message_id = excluded.message_id,
+            filter_channel_id = excluded.filter_channel_id
         """,
-        (guild_id, channel_id, message_id),
+        (guild_id, channel_id, message_id, filter_channel_id),
     )
     con.commit()
 
