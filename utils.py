@@ -97,9 +97,9 @@ def _day_header(dt: datetime, today: date) -> str:
     return f"{label} [{dt.strftime('%b')} {dt.day}]"
 
 
-# Discord caps total embed size at 6000 chars; leave headroom for the title
-# and truncation notice on top of the description itself.
-MAX_SCHEDULE_DESCRIPTION = 5800
+# Discord caps a single embed field (like description) at 4096 chars; leave
+# headroom for the truncation notice appended after the loop.
+MAX_SCHEDULE_DESCRIPTION = 4000
 
 
 def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> discord.Embed:
