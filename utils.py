@@ -97,6 +97,11 @@ def _day_header(dt: datetime, today: date) -> str:
     return f"{label} [{dt.strftime('%b')} {dt.day}]"
 
 
+# Discord caps total embed size at 6000 chars; leave headroom for the title
+# and truncation notice on top of the description itself.
+MAX_SCHEDULE_DESCRIPTION = 5800
+
+
 def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> discord.Embed:
     embed = discord.Embed(
         title="📋 Event Listings",
@@ -112,19 +117,31 @@ def build_schedule_embed(events: list[sqlite3.Row], con: sqlite3.Connection) -> 
 
     lines: list[str] = ["_Times shown in your local timezone_", ""]
     current_group: str | None = None
+    shown = 0
 
     for event in events:
         dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
         near = dt < week_cutoff
         group_label = _day_header(dt, now.date()) if near else dt.strftime("%B")
 
+        new_lines = list(lines)
         if group_label != current_group:
             if current_group is not None:
-                lines.append("")
-            lines.append(f"**{group_label}**")
-            current_group = group_label
+                new_lines.append("")
+            new_lines.append(f"**{group_label}**")
+        new_lines.append(_event_line(event, dt, con, show_date=not near))
 
-        lines.append(_event_line(event, dt, con, show_date=not near))
+        if len("\n".join(new_lines)) > MAX_SCHEDULE_DESCRIPTION:
+            break
+
+        lines = new_lines
+        current_group = group_label
+        shown += 1
+
+    remaining = len(events) - shown
+    if remaining > 0:
+        lines.append("")
+        lines.append(f"_...and {remaining} more event{'s' if remaining != 1 else ''}_")
 
     embed.description = "\n".join(lines)
     return embed
