@@ -42,7 +42,7 @@ def _csv_export_url(url: str) -> str:
 
 
 def parse_roster(text: str) -> tuple[list[dict], int]:
-    """Returns (members, skipped_row_count). Only Name, Leader, Discord ID and Ignore are read."""
+    """Returns (members, skipped_row_count). Only Name, Position group, Leader, Discord ID and Ignore are read."""
     rows = list(csv.reader(io.StringIO(text)))
     if not rows:
         raise RosterError("The roster sheet is empty.")
@@ -55,6 +55,7 @@ def parse_roster(text: str) -> tuple[list[dict], int]:
     name_col = column("name")
     id_col = column("discord id")
     leader_col = column("leader assigned", "leader")
+    position_col = column("position group", "position")
     ignore_col = column("ignore")
     if name_col is None or id_col is None:
         raise RosterError("The roster sheet needs `Name` and `Discord ID` columns in its first row.")
@@ -81,6 +82,7 @@ def parse_roster(text: str) -> tuple[list[dict], int]:
             "user_id": user_id,
             "name": cell(name_col) or user_id,
             "leader": cell(leader_col) or "Unassigned",
+            "position": cell(position_col),
         }
     return list(members.values()), skipped
 

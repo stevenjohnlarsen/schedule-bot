@@ -58,12 +58,12 @@ Running `/schedule` again in the same channel deletes the old list and reposts a
 
 ## /missing-rsvps
 
-Posts a list of everyone on the team roster who hasn't responded to an event yet, grouped by their assigned leader. Any response (including "No") counts as responded. Names are shown as mentions so leaders can click through to message people — nobody gets pinged.
+Posts a list of everyone on the team roster who hasn't responded to an event yet, grouped by their assigned leader and labeled with that group's position (e.g. **Leader 2** (Back Row)). Any response (including "No") counts as responded. Names are shown as mentions so leaders can click through to message people — nobody gets pinged.
 
 **Command options:**
 - `event_id` — the event to check. Autocompletes to active events in the server, with dates so recurring instances can be told apart.
 
-The roster is read live from the Google Sheet set in the `ROSTER_SHEET_URL` environment variable, so edits to the sheet apply immediately. The sheet must be shared as **Anyone with the link → Viewer** and have `Name`, `Leader assigned` and `Discord ID` columns in its first row (other columns are ignored). An optional `Ignore` column leaves out any row set to `Yes` (or a ticked checkbox) — e.g. players on another team. Other rows without a valid Discord ID are skipped and counted in the footer, so missing IDs are easy to spot; people with no leader are listed under **Unassigned**.
+The roster is read live from the Google Sheet set in the `ROSTER_SHEET_URL` environment variable, so edits to the sheet apply immediately. The sheet must be shared as **Anyone with the link → Viewer** and have `Name`, `Leader assigned` and `Discord ID` columns, plus optionally `Position group`, in its first row (other columns are ignored). An optional `Ignore` column leaves out any row set to `Yes` (or a ticked checkbox) — e.g. players on another team. Other rows without a valid Discord ID are skipped and counted in the footer, so missing IDs are easy to spot; people with no leader are listed under **Unassigned**.
 
 ## RSVP message buttons
 

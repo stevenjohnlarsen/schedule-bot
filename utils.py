@@ -170,7 +170,17 @@ def build_missing_rsvps_embed(
         embed.description = f"{when}\n\nEveryone on the roster has responded. 🎉"
         return embed
 
-    counts = Counter(m["leader"] for m in missing)
+    # Label each leader's group with the position group(s) of their missing players,
+    # most common first — normally a leader covers exactly one.
+    positions: dict[str, Counter] = {}
+    for m in missing:
+        if m["position"]:
+            positions.setdefault(m["leader"], Counter())[m["position"]] += 1
+
+    def leader_heading(leader: str) -> str:
+        groups = [p for p, _ in positions[leader].most_common()] if leader in positions else []
+        return f"**{leader}** ({', '.join(groups)})" if groups else f"**{leader}**"
+
     ordered = sorted(
         missing, key=lambda m: (m["leader"] == "Unassigned", m["leader"].lower(), m["name"].lower())
     )
@@ -182,7 +192,7 @@ def build_missing_rsvps_embed(
     for member in ordered:
         new_lines = list(lines)
         if member["leader"] != current_leader:
-            new_lines += ["", f"**{member['leader']}** ({counts[member['leader']]})"]
+            new_lines += ["", leader_heading(member["leader"])]
         # Mentions inside an embed render as clickable names but don't ping anyone.
         new_lines.append(f"• {member['name']} (<@{member['user_id']}>)")
 
