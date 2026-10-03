@@ -20,9 +20,9 @@ jobs:
         run: uv sync
 
       - name: Syntax check
-        run: uv run python -m py_compile bot.py db.py views.py utils.py cogs/events.py
+        run: uv run python -m py_compile bot.py db.py views.py utils.py cogs/events.py cogs/roster.py
 
       - name: Import check
-        run: uv run python -c "import bot, db, views, utils, cogs.events"
+        run: uv run python -c "import bot, db, views, utils, cogs.events, cogs.roster"
         env:
           BOT_TOKEN: placeholder

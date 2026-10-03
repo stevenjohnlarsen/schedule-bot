@@ -31,6 +31,8 @@ class RugbyBot(commands.Bot):
 
         await self.load_extension("cogs.events")
         log.info("Loaded cogs.events extension")
+        await self.load_extension("cogs.roster")
+        log.info("Loaded cogs.roster extension")
 
         active_events = db.get_active_events(self.con, guild_id=None)
         for event in active_events:

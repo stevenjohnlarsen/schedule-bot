@@ -7,4 +7,5 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "dateparser>=1.2.0",
     "pytimeparse>=1.1.8",
+    "aiohttp>=3.9",
 ]

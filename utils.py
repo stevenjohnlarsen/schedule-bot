@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
@@ -149,6 +150,52 @@ def build_schedule_embed(
     if remaining > 0:
         lines.append("")
         lines.append(f"_...and {remaining} more event{'s' if remaining != 1 else ''}_")
+
+    embed.description = "\n".join(lines)
+    return embed
+
+
+def build_missing_rsvps_embed(
+    event: sqlite3.Row, missing: list[dict], roster_size: int, skipped: int = 0
+) -> discord.Embed:
+    dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
+    embed = discord.Embed(title=f"Not yet RSVPed: {event['name']}", colour=discord.Color.orange())
+    if skipped:
+        embed.set_footer(
+            text=f"{skipped} roster row{'s' if skipped != 1 else ''} skipped (missing or invalid Discord ID)"
+        )
+
+    when = discord.utils.format_dt(dt, style="F")
+    if not missing:
+        embed.description = f"{when}\n\nEveryone on the roster has responded. 🎉"
+        return embed
+
+    counts = Counter(m["leader"] for m in missing)
+    ordered = sorted(
+        missing, key=lambda m: (m["leader"] == "Unassigned", m["leader"].lower(), m["name"].lower())
+    )
+
+    lines = [when, f"**{len(missing)}** of {roster_size} roster members haven't responded."]
+    current_leader: str | None = None
+    shown = 0
+
+    for member in ordered:
+        new_lines = list(lines)
+        if member["leader"] != current_leader:
+            new_lines += ["", f"**{member['leader']}** ({counts[member['leader']]})"]
+        # Mentions inside an embed render as clickable names but don't ping anyone.
+        new_lines.append(f"• {member['name']} (<@{member['user_id']}>)")
+
+        if len("\n".join(new_lines)) > MAX_SCHEDULE_DESCRIPTION:
+            break
+
+        lines = new_lines
+        current_leader = member["leader"]
+        shown += 1
+
+    remaining = len(missing) - shown
+    if remaining > 0:
+        lines += ["", f"_...and {remaining} more_"]
 
     embed.description = "\n".join(lines)
     return embed
