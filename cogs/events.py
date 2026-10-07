@@ -45,12 +45,15 @@ def parse_datetime(value: str, tz_name: str = "UTC") -> datetime | None:
     return dateparser.parse(value.strip(), settings=settings)
 
 
-def _next_dt(dt: datetime, recurrence: str) -> datetime:
+def _next_dt(dt: datetime, recurrence: str, tz_name: str = "UTC") -> datetime:
+    # Step in the server's local wall-clock time, not UTC, so a 7 PM event stays at
+    # 7 PM when daylight saving starts or ends between instances.
+    local = dt.astimezone(ZoneInfo(tz_name))
     if recurrence == "weekly":
-        return dt + timedelta(weeks=1)
-    if recurrence == "monthly":
-        return dt + relativedelta(months=1)
-    return dt
+        local += timedelta(weeks=1)
+    elif recurrence == "monthly":
+        local += relativedelta(months=1)
+    return local.astimezone(timezone.utc)
 
 
 def parse_duration(value: str) -> int | None:
@@ -274,7 +277,7 @@ class EventCreateModal(discord.ui.Modal, title="Create Event"):
                 log.warning("Failed to create Discord scheduled event for event %s: %s", event_id, e)
 
             if self.recurrence and i < self.instances - 1:
-                instance_dt = _next_dt(instance_dt, self.recurrence)
+                instance_dt = _next_dt(instance_dt, self.recurrence, self.tz_name)
 
         log.info(
             "Event %r (id=%s) created by user=%s in guild=%s channel=%s (instances=%d, recurrence=%s)",
@@ -511,6 +514,7 @@ class Events(commands.Cog):
         options = json.loads(event["rsvp_options"])
         duration = event["duration_minutes"]
         guild = self.bot.get_guild(int(event["guild_id"]))
+        tz_name = db.get_guild_timezone(self.bot.con, event["guild_id"])
 
         # Find the furthest future event in the group to base next_dt off
         latest = self.bot.con.execute(
@@ -521,7 +525,7 @@ class Events(commands.Cog):
                   datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
 
         for _ in range(target - active):
-            next_dt = _next_dt(base_dt, event["recurrence"])
+            next_dt = _next_dt(base_dt, event["recurrence"], tz_name)
             new_id = db.create_event(
                 self.bot.con,
                 guild_id=event["guild_id"],
