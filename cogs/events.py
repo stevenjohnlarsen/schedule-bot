@@ -725,7 +725,7 @@ class Events(commands.Cog):
         events = db.get_active_events(con, guild_id)
         if filter_channel_id:
             events = [e for e in events if e["channel_id"] == filter_channel_id]
-        embed = build_schedule_embed(events, con, filter_channel_id)
+        embed = build_schedule_embed(events, con, filter_channel_id, db.get_guild_timezone(con, guild_id))
 
         rows = db.get_upcoming_messages(con, guild_id)
         existing = next((r for r in rows if r["channel_id"] == channel_id), None)

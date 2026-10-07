@@ -5,6 +5,7 @@ import logging
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 import discord
 
@@ -104,7 +105,10 @@ MAX_SCHEDULE_DESCRIPTION = 4000
 
 
 def build_schedule_embed(
-    events: list[sqlite3.Row], con: sqlite3.Connection, filter_channel_id: str | None = None
+    events: list[sqlite3.Row],
+    con: sqlite3.Connection,
+    filter_channel_id: str | None = None,
+    tz_name: str = "UTC",
 ) -> discord.Embed:
     embed = discord.Embed(
         title="📋 Event Listings",
@@ -117,7 +121,11 @@ def build_schedule_embed(
         embed.description = filter_note + "\n\n_No upcoming events._" if filter_note else "_No upcoming events._"
         return embed
 
-    now = datetime.now(timezone.utc)
+    # Day/month headings are plain text, so they can't adapt to each viewer like the
+    # <t:...> timestamps do — compute them in the server's timezone instead of UTC,
+    # otherwise evening events land under the next day.
+    tz = ZoneInfo(tz_name)
+    now = datetime.now(tz)
     week_cutoff = now + timedelta(days=7)
 
     lines: list[str] = ["_Times shown in your local timezone_"]
@@ -128,7 +136,7 @@ def build_schedule_embed(
     shown = 0
 
     for event in events:
-        dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc)
+        dt = datetime.fromisoformat(event["event_datetime"]).replace(tzinfo=timezone.utc).astimezone(tz)
         near = dt < week_cutoff
         group_label = _day_header(dt, now.date()) if near else dt.strftime("%B")
 
@@ -236,6 +244,7 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
         return
 
     all_events = db.get_active_events(bot.con, guild_id)
+    tz_name = db.get_guild_timezone(bot.con, guild_id)
 
     for row in rows:
         channel = bot.get_channel(int(row["channel_id"]))
@@ -249,7 +258,7 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
             if filter_channel_id
             else all_events
         )
-        embed = build_schedule_embed(events, bot.con, filter_channel_id)
+        embed = build_schedule_embed(events, bot.con, filter_channel_id, tz_name)
 
         try:
             message = await post_or_move_schedule_message(channel, int(row["message_id"]), embed)
