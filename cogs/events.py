@@ -18,6 +18,7 @@ from utils import (
     build_event_embed,
     build_schedule_embed,
     can_manage_event,
+    filter_events_by_channels,
     post_or_move_schedule_message,
     refresh_schedule_messages,
 )
@@ -717,19 +718,32 @@ class Events(commands.Cog):
         )
 
     @app_commands.command(name="schedule", description="Post or update the upcoming events list here")
-    @app_commands.describe(channel="Only show events posted in this channel")
+    @app_commands.describe(
+        channel="Only show events posted in this channel (add more with channel_2 … channel_5)",
+        channel_2="Also show events posted in this channel",
+        channel_3="Also show events posted in this channel",
+        channel_4="Also show events posted in this channel",
+        channel_5="Also show events posted in this channel",
+    )
     async def schedule(
-        self, interaction: discord.Interaction, channel: discord.TextChannel | None = None
+        self,
+        interaction: discord.Interaction,
+        channel: discord.TextChannel | None = None,
+        channel_2: discord.TextChannel | None = None,
+        channel_3: discord.TextChannel | None = None,
+        channel_4: discord.TextChannel | None = None,
+        channel_5: discord.TextChannel | None = None,
     ) -> None:
+        # Slash commands have no list-of-channels option type, so take several optional ones.
         con = interaction.client.con
         guild_id = str(interaction.guild_id)
         channel_id = str(interaction.channel_id)
-        filter_channel_id = str(channel.id) if channel else None
+        picked = [c for c in (channel, channel_2, channel_3, channel_4, channel_5) if c]
+        filter_channel_ids = list(dict.fromkeys(str(c.id) for c in picked))
+        filter_value = ",".join(filter_channel_ids) or None
 
-        events = db.get_active_events(con, guild_id)
-        if filter_channel_id:
-            events = [e for e in events if e["channel_id"] == filter_channel_id]
-        embed = build_schedule_embed(events, con, filter_channel_id, db.get_guild_timezone(con, guild_id))
+        events = filter_events_by_channels(db.get_active_events(con, guild_id), filter_channel_ids)
+        embed = build_schedule_embed(events, con, filter_channel_ids, db.get_guild_timezone(con, guild_id))
 
         rows = db.get_upcoming_messages(con, guild_id)
         existing = next((r for r in rows if r["channel_id"] == channel_id), None)
@@ -739,7 +753,7 @@ class Events(commands.Cog):
         else:
             msg = await interaction.channel.send(embed=embed)
 
-        db.set_upcoming_message(con, guild_id, channel_id, str(msg.id), filter_channel_id)
+        db.set_upcoming_message(con, guild_id, channel_id, str(msg.id), filter_value)
         log.info("Schedule list posted in guild=%s channel=%s by user=%s", guild_id, channel_id, interaction.user.id)
         await interaction.response.send_message(
             "Schedule posted!", ephemeral=True

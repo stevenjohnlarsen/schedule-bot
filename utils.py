@@ -104,10 +104,20 @@ def _day_header(dt: datetime, today: date) -> str:
 MAX_SCHEDULE_DESCRIPTION = 4000
 
 
+def parse_channel_filter(value: str | None) -> list[str]:
+    # upcoming_messages.filter_channel_id holds a comma-separated list of channel IDs
+    # (a single ID from before multi-channel filters is just a list of one).
+    return [c for c in value.split(",") if c] if value else []
+
+
+def filter_events_by_channels(events: list[sqlite3.Row], channel_ids: list[str]) -> list[sqlite3.Row]:
+    return [e for e in events if e["channel_id"] in channel_ids] if channel_ids else events
+
+
 def build_schedule_embed(
     events: list[sqlite3.Row],
     con: sqlite3.Connection,
-    filter_channel_id: str | None = None,
+    filter_channel_ids: list[str] | None = None,
     tz_name: str = "UTC",
 ) -> discord.Embed:
     embed = discord.Embed(
@@ -115,7 +125,11 @@ def build_schedule_embed(
         colour=discord.Color.blurple(),
     )
 
-    filter_note = f"_Showing events posted in <#{filter_channel_id}>_" if filter_channel_id else None
+    filter_note = (
+        "_Showing events posted in " + ", ".join(f"<#{c}>" for c in filter_channel_ids) + "_"
+        if filter_channel_ids
+        else None
+    )
 
     if not events:
         embed.description = filter_note + "\n\n_No upcoming events._" if filter_note else "_No upcoming events._"
@@ -252,13 +266,9 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
             log.warning("Schedule channel %s in guild=%s not found, skipping refresh", row["channel_id"], guild_id)
             continue
 
-        filter_channel_id = row["filter_channel_id"]
-        events = (
-            [e for e in all_events if e["channel_id"] == filter_channel_id]
-            if filter_channel_id
-            else all_events
-        )
-        embed = build_schedule_embed(events, bot.con, filter_channel_id, tz_name)
+        filter_channel_ids = parse_channel_filter(row["filter_channel_id"])
+        events = filter_events_by_channels(all_events, filter_channel_ids)
+        embed = build_schedule_embed(events, bot.con, filter_channel_ids, tz_name)
 
         try:
             message = await post_or_move_schedule_message(channel, int(row["message_id"]), embed)
@@ -268,4 +278,4 @@ async def refresh_schedule_messages(bot: discord.Client, guild_id: str) -> None:
                 row["message_id"], guild_id, row["channel_id"], e,
             )
             continue
-        db.set_upcoming_message(bot.con, guild_id, str(row["channel_id"]), str(message.id), filter_channel_id)
+        db.set_upcoming_message(bot.con, guild_id, str(row["channel_id"]), str(message.id), row["filter_channel_id"])
