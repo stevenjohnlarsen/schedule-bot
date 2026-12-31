@@ -72,6 +72,19 @@ Every event's RSVP message has:
 - **Edit** — opens the same form as `/edit-event`. Creator or Manage Server only.
 - **Delete** — cancels the event, removes it from the schedule, cancels its Discord scheduled event, and deletes the RSVP message. Creator or Manage Server only.
 
+## Facebook reel embeds
+
+Off unless the `REEL_EMBED_HOST` environment variable is set. When on, posting a Facebook reel link (`facebook.com/reel/…` or `facebook.com/share/r/…`) makes the bot reply with a version of the link that plays inside Discord, without pinging anyone, and hide Facebook's own preview on the original message.
+
+To enable:
+1. In the Discord Developer Portal, open the app's **Bot** page and turn on **Message Content Intent**. Do this first — the bot can't log in if the variable is set without it.
+2. Set `REEL_EMBED_HOST=facebed.com` and restart the bot.
+3. Optionally give the bot **Manage Messages** so it can hide the original preview. It also needs **Send Messages**, **Read Message History** and **Embed Links** in the channel.
+
+Only those two kinds of link are touched — every other Facebook link is left alone. Unset the variable to turn it off again. To skip a single link, wrap it in `<…>`; links in spoiler tags stay spoilered.
+
+Videos are served through [facebed](https://github.com/facebed/facebed), a third-party open-source service, which sees the reel links but not the message or who posted it. It can be self-hosted — set the variable to your own host name. Private, friends-only and 18+ reels won't play.
+
 ## Automatic behavior
 
 - Events expire automatically 5 minutes after checking past `event start time + duration`: the RSVP message is deleted, the linked Discord scheduled event is cancelled, and — if the event is recurring — the next instance in the series is posted.

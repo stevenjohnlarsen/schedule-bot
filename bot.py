@@ -19,6 +19,10 @@ class RugbyBot(commands.Bot):
     def __init__(self) -> None:
         intents = discord.Intents.default()
         intents.guilds = True
+        # Reading reel links needs a privileged intent, and login fails if it's requested without
+        # being enabled in the Developer Portal, so only ask for it when the feature is on.
+        self.reel_embed_host = os.getenv("REEL_EMBED_HOST", "").strip()
+        intents.message_content = bool(self.reel_embed_host)
         super().__init__(command_prefix="!", intents=intents)
         self.db_path = os.getenv("DB_PATH", "data/rugby.db")
         self.con = None
@@ -33,6 +37,9 @@ class RugbyBot(commands.Bot):
         log.info("Loaded cogs.events extension")
         await self.load_extension("cogs.roster")
         log.info("Loaded cogs.roster extension")
+        if self.reel_embed_host:
+            await self.load_extension("cogs.reels")
+            log.info("Loaded cogs.reels extension (embedding via %s)", self.reel_embed_host)
 
         active_events = db.get_active_events(self.con, guild_id=None)
         for event in active_events:
@@ -56,6 +63,12 @@ class RugbyBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s (ID: %s)", self.user, self.user.id)
+
+    async def on_message(self, message: discord.Message) -> None:
+        # The bot only has slash commands. Without this override, turning on message content
+        # would also activate discord.py's built-in "!" command handling (e.g. "!help").
+        # Cog on_message listeners still run.
+        pass
 
     async def on_app_command_error(
         self, interaction: discord.Interaction, error: app_commands.AppCommandError
